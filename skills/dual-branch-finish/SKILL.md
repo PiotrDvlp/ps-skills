@@ -297,12 +297,15 @@ Then run the read-only MR state check for **both** branches, from the target rep
 MRs by source branch, including merged/closed history; no MR number from the user is needed:
 
 ```bash
-node "${CLAUDE_SKILL_DIR}/scripts/verify-mr.mjs" --repo . --branch <name> --phase before-push
-node "${CLAUDE_SKILL_DIR}/scripts/verify-mr.mjs" --repo . --branch <name>_develop --phase before-push
+node "${CLAUDE_SKILL_DIR}/scripts/verify-mr.mjs" --repo . --branch <name> --phase before-push --title '<Step 5 title>'
+node "${CLAUDE_SKILL_DIR}/scripts/verify-mr.mjs" --repo . --branch <name>_develop --phase before-push --title '<Step 5 twin title>'
 ```
 
 Requires Node 22+, git and authenticated `glab`. Exit 1 blocks pushing an inactive or ambiguous
-MR branch; use a fresh branch for follow-up work after merge. Exit 2 means unavailable or invalid
+MR branch; use a fresh branch for follow-up work after merge. Exit 1 with `title-format` means
+the Step 5 title breaks the convention `type(scope)[PROJ-123]: subject` (scope and ticket
+optional): fix the title and rerun. A repo whose `AGENTS.md` names a different convention passes
+it as `--title-pattern '<regex>'`. Exit 2 means unavailable or invalid
 input: report unverified and stop. Exit 0 with `ready-to-push` only permits handing over the
 push commands; it does not mean an MR exists or the handoff is complete.
 

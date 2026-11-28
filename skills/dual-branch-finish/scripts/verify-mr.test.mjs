@@ -14,7 +14,7 @@ const MR = { iid: 7, state: 'opened', source_branch: 'fix/form', target_branch: 
   description: DESCRIPTION, sha: SHA, web_url: 'https://gitlab.example.com/team/shop/-/merge_requests/7' };
 
 function run(t, { mrs = [MR], detail = mrs[0], phase = 'after-push', remoteSha = SHA,
-  glabError = false, malformed = false, description = DESCRIPTION } = {}) {
+  glabError = false, malformed = false, description = DESCRIPTION, title = MR.title, extra = [] } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'mr handoff-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const log = join(root, 'calls.jsonl');
@@ -37,7 +37,7 @@ else process.exit(1);
 `;
   for (const name of ['glab', 'git']) writeFileSync(join(root, name), fake, { mode: 0o755 });
   const result = spawnSync(process.execPath, [CLI, '--repo', root, '--branch', MR.source_branch,
-    '--target', MR.target_branch, '--title', MR.title, '--description', draft, '--phase', phase],
+    '--target', MR.target_branch, '--title', title, '--description', draft, '--phase', phase, ...extra],
   { encoding: 'utf8', env: { ...process.env, PATH: `${root}:${process.env.PATH}` } });
   return { ...result, calls: () => readFileSync(log, 'utf8').trim().split('\n').map(JSON.parse) };
 }
@@ -122,6 +122,55 @@ test('existing phase verifies an MR from an earlier session without a draft, and
     assert.ok(JSON.parse(stale.stdout).problems.includes(problem));
   }
   assert.equal(JSON.parse(run(t, { phase: 'existing', mrs: [] }).stdout).problems[0], 'missing-mr: creation form has not become an open MR');
+});
+
+for (const title of ['fix(form): await submission', 'fix(form)[ABC-12]: await submission',
+  'chore: bump the plugin', 'revert(form)[ABC-12]: undo the submit guard']) {
+  test(`before-push accepts the conventional title "${title}"`, (t) => {
+    const r = run(t, { phase: 'before-push', mrs: [], title });
+    assert.equal(r.status, 0, r.stdout);
+    assert.equal(JSON.parse(r.stdout).status, 'ready-to-push');
+  });
+}
+
+for (const title of ['ABC-12: Support the minimum order value', 'Fix form submission',
+  'fix(form):missing space', 'fix(form) [ABC-12]: space before the ticket']) {
+  test(`before-push blocks the off-format title "${title}" before any MR exists`, (t) => {
+    const r = run(t, { phase: 'before-push', mrs: [], title });
+    assert.equal(r.status, 1, r.stdout);
+    const report = JSON.parse(r.stdout);
+    assert.equal(report.status, 'pending');
+    assert.ok(report.problems.some((p) => p.startsWith('title-format')), r.stdout);
+  });
+}
+
+test('before-push reports an off-format title next to an open MR and next to an inactive one', (t) => {
+  const open = JSON.parse(run(t, { phase: 'before-push', title: 'Fix form' }).stdout);
+  assert.equal(open.status, 'pending');
+  assert.equal(open.mr, 7);
+  assert.ok(open.problems.some((p) => p.startsWith('title-format')));
+  const inactive = JSON.parse(run(t, { phase: 'before-push', mrs: [{ ...MR, state: 'merged' }], title: 'Fix form' }).stdout);
+  assert.ok(inactive.problems.some((p) => p.startsWith('inactive-mr')));
+  assert.ok(inactive.problems.some((p) => p.startsWith('title-format')));
+});
+
+test('--title-pattern replaces the default convention, and an invalid pattern is unverified', (t) => {
+  const custom = run(t, { phase: 'before-push', mrs: [], title: 'Fix form submission', extra: ['--title-pattern', '^[A-Z][a-z]+ '] });
+  assert.equal(custom.status, 0, custom.stdout);
+  const invalid = run(t, { phase: 'before-push', mrs: [], extra: ['--title-pattern', '('] });
+  assert.equal(invalid.status, 2, invalid.stdout);
+  assert.equal(JSON.parse(invalid.stdout).status, 'unverified');
+});
+
+test('before-push without --title skips the format check', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'mr handoff-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const fake = `#!${process.execPath}\nif (require('node:path').basename(process.argv[1]) === 'glab') console.log('[]');\nelse console.log('https://gitlab.example.com/team/shop.git');\n`;
+  for (const name of ['glab', 'git']) writeFileSync(join(root, name), fake, { mode: 0o755 });
+  const r = spawnSync(process.execPath, [CLI, '--repo', root, '--branch', 'fix/form', '--phase', 'before-push'],
+    { encoding: 'utf8', env: { ...process.env, PATH: `${root}:${process.env.PATH}` } });
+  assert.equal(r.status, 0, r.stdout);
+  assert.equal(JSON.parse(r.stdout).status, 'ready-to-push');
 });
 
 test('invalid list/detail schema is unverified rather than missing or complete', (t) => {
