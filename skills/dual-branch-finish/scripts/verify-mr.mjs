@@ -7,7 +7,8 @@ const HELP = `Read-only GitLab MR handoff verifier (Node 22+, git, authenticated
 Usage: node verify-mr.mjs --repo <path> --branch <branch> --phase before-push
          [--title <planned title> [--title-pattern <regex>]]
          (with --title, also checks the planned title against the pattern; the default is
-         type(scope)[PROJ-123]: subject, with scope and ticket optional)
+         type(scope)[PROJ-123]: subject, with scope, ticket and ! optional, or a
+         Revert "..." / Reapply "..." title; an invalid --title-pattern is unverified in any phase)
        node verify-mr.mjs --repo <path> --branch <branch> --target <base>
          --title <expected title> --description <draft.md> [--remote origin]
        node verify-mr.mjs --repo <path> --branch <branch> --target <base> --phase existing
@@ -37,12 +38,14 @@ function listMRs(branch, cwd, remoteUrl) {
   return rows.filter((m) => m.source_branch === branch && m.source_project_id === m.target_project_id);
 }
 
-const DEFAULT_TITLE_PATTERN = '^(feat|fix|chore|refactor|docs|test|perf|style|ci|build|revert)(\\([\\w./-]+\\))?(\\[[A-Z][A-Z\\d]+-\\d+\\])?!?: \\S';
+const DEFAULT_TITLE_PATTERN = '^((feat|fix|chore|refactor|docs|test|perf|style|ci|build|revert)(\\([\\w./, -]+\\))?!?(\\[[A-Z][A-Z\\d]+-\\d+\\])?!?: \\S|(Revert|Reapply) ")';
 
-function titleFormatProblems(title, patternSource = DEFAULT_TITLE_PATTERN) {
+function compileTitlePattern(source = DEFAULT_TITLE_PATTERN) {
+  try { return new RegExp(source); } catch { throw new Error(`invalid --title-pattern: ${source}`); }
+}
+
+function titleFormatProblems(title, pattern) {
   if (title === undefined) return [];
-  let pattern;
-  try { pattern = new RegExp(patternSource); } catch { throw new Error(`invalid --title-pattern: ${patternSource}`); }
   return pattern.test(title) ? [] : [`title-format: "${title}" does not match ${pattern.source}`];
 }
 
@@ -62,7 +65,8 @@ function verify(v) {
     if (!expectedDescription.trim()) throw new Error('description draft is empty');
   }
   if (phase === 'existing' && !v.target) throw new Error('existing requires --target');
-  const titleProblems = phase === 'before-push' ? titleFormatProblems(v.title, v['title-pattern']) : [];
+  const titlePattern = compileTitlePattern(v['title-pattern']);
+  const titleProblems = phase === 'before-push' ? titleFormatProblems(v.title, titlePattern) : [];
   const remoteName = v.remote ?? 'origin';
   if (!remoteName || remoteName.startsWith('-')) throw new Error('invalid remote name');
   const remoteUrl = command('git', ['remote', 'get-url', remoteName], v.repo).trim();

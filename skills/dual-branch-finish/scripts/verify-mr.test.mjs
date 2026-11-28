@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -37,9 +37,9 @@ else process.exit(1);
 `;
   for (const name of ['glab', 'git']) writeFileSync(join(root, name), fake, { mode: 0o755 });
   const result = spawnSync(process.execPath, [CLI, '--repo', root, '--branch', MR.source_branch,
-    '--target', MR.target_branch, '--title', title, '--description', draft, '--phase', phase, ...extra],
+    '--target', MR.target_branch, ...(title === null ? [] : ['--title', title]), '--description', draft, '--phase', phase, ...extra],
   { encoding: 'utf8', env: { ...process.env, PATH: `${root}:${process.env.PATH}` } });
-  return { ...result, calls: () => readFileSync(log, 'utf8').trim().split('\n').map(JSON.parse) };
+  return { ...result, madeCalls: () => existsSync(log), calls: () => readFileSync(log, 'utf8').trim().split('\n').map(JSON.parse) };
 }
 
 test('discovers an MR without its number and verifies the exact pushed handoff', (t) => {
@@ -125,7 +125,11 @@ test('existing phase verifies an MR from an earlier session without a draft, and
 });
 
 for (const title of ['fix(form): await submission', 'fix(form)[ABC-12]: await submission',
-  'chore: bump the plugin', 'revert(form)[ABC-12]: undo the submit guard']) {
+  'chore: bump the plugin', 'revert(form)[ABC-12]: undo the submit guard',
+  'fix(cart,checkout)[ABC-12]: keep the gift last', 'feat(api, tracking)[ABC-12]: bound request time',
+  'Revert "fix(form): await submission"', 'Reapply "fix(form): await submission"',
+  'feat(form)!: drop the legacy flow', 'feat(form)![ABC-12]: drop the legacy flow',
+  'feat(form)[ABC-12]!: drop the legacy flow']) {
   test(`before-push accepts the conventional title "${title}"`, (t) => {
     const r = run(t, { phase: 'before-push', mrs: [], title });
     assert.equal(r.status, 0, r.stdout);
@@ -157,9 +161,12 @@ test('before-push reports an off-format title next to an open MR and next to an 
 test('--title-pattern replaces the default convention, and an invalid pattern is unverified', (t) => {
   const custom = run(t, { phase: 'before-push', mrs: [], title: 'Fix form submission', extra: ['--title-pattern', '^[A-Z][a-z]+ '] });
   assert.equal(custom.status, 0, custom.stdout);
-  const invalid = run(t, { phase: 'before-push', mrs: [], extra: ['--title-pattern', '('] });
-  assert.equal(invalid.status, 2, invalid.stdout);
-  assert.equal(JSON.parse(invalid.stdout).status, 'unverified');
+  for (const title of [MR.title, null]) {
+    const invalid = run(t, { phase: 'before-push', mrs: [], title, extra: ['--title-pattern', '('] });
+    assert.equal(invalid.status, 2, invalid.stdout);
+    assert.equal(JSON.parse(invalid.stdout).status, 'unverified');
+    assert.equal(invalid.madeCalls(), false, 'an invalid pattern must fail before any git or glab call');
+  }
 });
 
 test('before-push without --title skips the format check', (t) => {

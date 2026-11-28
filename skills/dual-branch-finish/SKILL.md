@@ -303,9 +303,10 @@ node "${CLAUDE_SKILL_DIR}/scripts/verify-mr.mjs" --repo . --branch <name>_develo
 
 Requires Node 22+, git and authenticated `glab`. Exit 1 blocks pushing an inactive or ambiguous
 MR branch; use a fresh branch for follow-up work after merge. Exit 1 with `title-format` means
-the Step 5 title breaks the convention `type(scope)[PROJ-123]: subject` (scope and ticket
-optional): fix the title and rerun. A repo whose `AGENTS.md` names a different convention passes
-it as `--title-pattern '<regex>'`. Exit 2 means unavailable or invalid
+the Step 5 title breaks the default convention `type(scope)[PROJ-123]: subject` (scope, ticket
+and `!` optional; `Revert "..."` and `Reapply "..."` also pass): fix the title and rerun. When
+Step 5 took a different shape from the repo's `AGENTS.md` or, without one, from its git log, pass
+that shape as `--title-pattern '<regex>'` instead. Exit 2 means unavailable or invalid
 input: report unverified and stop. Exit 0 with `ready-to-push` only permits handing over the
 push commands; it does not mean an MR exists or the handoff is complete.
 
