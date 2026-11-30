@@ -179,11 +179,11 @@ test('implementer-eval: stdin is the prompt, two newlines, then the packet', () 
   assert.equal(readFileSync(s.stdin, 'utf8'), 'PROMPT TEXT\n\nPACKET TEXT');
 });
 
-test('implementer-eval: claude runs on the pinned model and effort with no tools, outside the repo', () => {
+test('implementer-eval: claude runs on the pinned model and effort with no tools and no user settings, outside the repo', () => {
   const s = setup();
   run(s, [...base(s), '--runs', '1'], { FAKE_REPLY: GOOD });
   assert.deepEqual(readFileSync(s.args, 'utf8').replace(/\n$/, '').split('\n'), [
-    '-p', '--model', 'claude-sonnet-5-5', '--effort', 'medium', '--no-session-persistence', '--tools', '',
+    '-p', '--model', 'claude-sonnet-5-5', '--effort', 'medium', '--no-session-persistence', '--tools', '', '--setting-sources', 'project',
   ]);
   const [cwd, entries] = readFileSync(s.pwd, 'utf8').trim().split('\n');
   assert.equal(entries, '0');

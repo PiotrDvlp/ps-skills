@@ -1,13 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseSection, parseVerdict } from './review-eval.mjs';
 import { tmp } from './test-tmp.mjs';
 
 const script = fileURLToPath(new URL('./review-eval.mjs', import.meta.url));
+const repoRoot = realpathSync(fileURLToPath(new URL('../../..', import.meta.url)));
 
 const CLEAR = 'verdict: clear\nproved:\n- x\nfinding:\n- none';
 const BLOCK = 'verdict: blocking finding\nfinding:\n- a.ts:2: contradicts "both ends included"';
@@ -40,19 +41,20 @@ function setup() {
   const bin = join(dir, 'bin');
   mkdirSync(bin);
   const fake = join(bin, 'claude');
-  writeFileSync(fake, '#!/bin/sh\ncat > "$FAKE_STDIN"\nprintf \'%s\\n\' "$FAKE_REPLY"\nexit "${FAKE_EXIT:-0}"\n');
+  writeFileSync(fake, '#!/bin/sh\nprintf \'%s\\n\' "$@" > "$FAKE_ARGS"\npwd -P > "$FAKE_PWD"\nls -A | wc -l | tr -d " " >> "$FAKE_PWD"\ncat > "$FAKE_STDIN"\nprintf \'%s\\n\' "$FAKE_REPLY"\nexit "${FAKE_EXIT:-0}"\n');
   chmodSync(fake, 0o755);
   const prompt = join(dir, 'prompt.md');
   const packet = join(dir, 'packet.md');
   writeFileSync(prompt, 'PROMPT TEXT');
   writeFileSync(packet, 'PACKET TEXT');
-  return { bin, prompt, packet, stdin: join(dir, 'stdin.txt') };
+  return { bin, prompt, packet, stdin: join(dir, 'stdin.txt'), args: join(dir, 'args.txt'), pwd: join(dir, 'pwd.txt') };
 }
 
 function run(s, args, env) {
   const r = spawnSync(process.execPath, [script, ...args], {
+    cwd: repoRoot,
     encoding: 'utf8',
-    env: { ...process.env, PATH: `${s.bin}:${process.env.PATH}`, FAKE_STDIN: s.stdin, ...env },
+    env: { ...process.env, PATH: `${s.bin}:${process.env.PATH}`, FAKE_STDIN: s.stdin, FAKE_ARGS: s.args, FAKE_PWD: s.pwd, ...env },
   });
   return { code: r.status, out: r.stdout };
 }
@@ -148,4 +150,16 @@ test('review-eval: --expect-risk never counts a none item', () => {
   const s = setup();
   const r = run(s, ['--prompt', s.prompt, '--packet', s.packet, '--expect', 'clear', '--expect-risk', 'none', '--runs', '1'], { FAKE_REPLY: `${CLEAR}\ncorrelated-risk:\n- none` });
   assert.equal(r.code, 1);
+});
+
+test('review-eval: claude runs on the pinned model with no tools and no user settings, outside the repo', () => {
+  const s = setup();
+  run(s, ['--packet', s.packet, '--prompt', s.prompt, '--expect', 'clear', '--runs', '1'], { FAKE_REPLY: CLEAR });
+  assert.deepEqual(readFileSync(s.args, 'utf8').replace(/\n$/, '').split('\n'), [
+    '-p', '--model', 'claude-opus-5-5', '--no-session-persistence', '--tools', '', '--setting-sources', 'project',
+  ]);
+  const [cwd, entries] = readFileSync(s.pwd, 'utf8').trim().split('\n');
+  assert.equal(entries, '0');
+  assert.equal(cwd.startsWith(repoRoot), false);
+  assert.equal(existsSync(cwd), false);
 });

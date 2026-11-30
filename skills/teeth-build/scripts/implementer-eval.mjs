@@ -68,7 +68,7 @@ function parse(argv) {
 }
 
 function callClaude(opts, input) {
-  const args = ['-p', '--model', opts.model, '--effort', opts.effort, '--no-session-persistence', '--tools', ''];
+  const args = ['-p', '--model', opts.model, '--effort', opts.effort, '--no-session-persistence', '--tools', '', '--setting-sources', 'project'];
   const cwd = mkdtempSync(join(tmpdir(), 'implementer-eval-run-'));
   try {
     const r = spawnSync('claude', args, { input, cwd, encoding: 'utf8', timeout: RUN_TIMEOUT_MS, killSignal: 'SIGKILL' });

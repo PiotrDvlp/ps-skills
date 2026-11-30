@@ -1,5 +1,7 @@
 import { spawnSync } from 'node:child_process';
-import { readFileSync, realpathSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
@@ -47,11 +49,16 @@ function parse(argv) {
 }
 
 function callClaude(model, input) {
-  const args = ['-p', '--model', model, '--no-session-persistence', '--tools', ''];
-  const r = spawnSync('claude', args, { input, encoding: 'utf8', timeout: RUN_TIMEOUT_MS, killSignal: 'SIGKILL' });
-  if (r.error) throw r.error;
-  if (r.status !== 0) throw new Error(`claude exited ${r.status ?? r.signal}: ${r.stderr.trim()}`);
-  return r.stdout;
+  const args = ['-p', '--model', model, '--no-session-persistence', '--tools', '', '--setting-sources', 'project'];
+  const cwd = mkdtempSync(join(tmpdir(), 'review-eval-run-'));
+  try {
+    const r = spawnSync('claude', args, { input, cwd, encoding: 'utf8', timeout: RUN_TIMEOUT_MS, killSignal: 'SIGKILL' });
+    if (r.error) throw r.error;
+    if (r.status !== 0) throw new Error(`claude exited ${r.status ?? r.signal}: ${r.stderr.trim()}`);
+    return r.stdout;
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
 }
 
 export function main(argv) {
