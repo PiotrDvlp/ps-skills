@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { audit, formatMr, targetFor } from './worktree-audit.mjs'
 
 const repo = () => {
@@ -96,6 +97,15 @@ test('formatMr summarises glab JSON and empty lists', () => {
 
 test('formatMr reports a glab JSON error object as unavailable, not none', () => {
   assert.equal(formatMr({ error: { message: 'tls: failed to verify certificate' } }), 'unavailable')
+})
+
+test('--mr reports a failing glab as unavailable even when it prints an empty list', () => {
+  const r = repo()
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'wt audit bin-'))
+  fs.writeFileSync(path.join(bin, 'glab'), '#!/bin/sh\necho "[]"\nexit 1\n', { mode: 0o755 })
+  const script = fileURLToPath(new URL('./worktree-audit.mjs', import.meta.url))
+  const out = execFileSync(process.execPath, [script, '--repo', r.root, '--mr'], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } }).toString()
+  assert.match(out.split('\n')[1], /\sunavailable\s/)
 })
 
 test('uncommitted work is reported as dirty even when the branch is contained', () => {
