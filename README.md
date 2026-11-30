@@ -119,6 +119,16 @@ Skill files reference themselves as `${CLAUDE_SKILL_DIR}/...`. Claude Code subst
 
 Before you publish: `node scripts/check-public-leaks.mjs --root . --deny-file <your private deny file> --allow-path skills/layer-lint` must print `0 findings`. The deny file lists names that must never appear here, one per line; a missing or empty file exits 2 on purpose. `layer-lint` is allowed to name the frameworks it lints.
 
+## Evals
+
+An eval measures whether one rule in a skill's prompt changes what an agent does. `skills/teeth-build/scripts/review-eval.mjs` and `implementer-eval.mjs` are the reference. Rules for a new one:
+
+- It lives in the skill's own `scripts/` with a `node:test` file. Skills install one by one, so an eval never imports code from another skill or from the repo root.
+- Prove the scorer can fail before any agent run: a saved bad reply or output must score as a miss, and a saved good one as a pass. `implementer-eval.mjs --reply-file` is the pattern.
+- Run the baseline first: the same case without the rule. A case that passes at baseline cannot show a gain; stop, or write a harder case from a failure an agent actually made. Report baseline and candidate with the run count per cell, the model and the effort.
+- Keep personal instructions out. `claude -p --setting-sources project` loads no user `CLAUDE.md` and keeps the normal login (`--bare` needs `ANTHROPIC_API_KEY`). When the eval must load a repo's own `CLAUDE.md`, run the copy outside Claude Code's session temp folder (`/private/tmp/claude-<uid>/`), where project `CLAUDE.md` files are not loaded. `codex exec --ignore-user-config` still loads `~/.codex/AGENTS.md`; name it as a confound.
+- Name what the eval cannot see, next to the result: tools it did not have, a different model than a real run, checks that are static only.
+
 ## Credits
 
 - `retro`: fork of [mattpocock/skills](https://github.com/mattpocock/skills) (MIT), see `skills/retro/NOTICE`.
