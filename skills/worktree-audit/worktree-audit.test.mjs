@@ -94,6 +94,10 @@ test('formatMr summarises glab JSON and empty lists', () => {
   assert.equal(formatMr([{ iid: 2200, state: 'opened', draft: false }, { iid: 2100, state: 'merged', draft: true }]), '!2200 opened, !2100 merged draft')
 })
 
+test('formatMr reports a glab JSON error object as unavailable, not none', () => {
+  assert.equal(formatMr({ error: { message: 'tls: failed to verify certificate' } }), 'unavailable')
+})
+
 test('uncommitted work is reported as dirty even when the branch is contained', () => {
   const r = repo()
   const wt = `${r.root}-wip wt`
