@@ -40,19 +40,19 @@ function setup() {
   const bin = join(dir, 'bin');
   mkdirSync(bin);
   const fake = join(bin, 'claude');
-  writeFileSync(fake, '#!/bin/sh\ncat > "$FAKE_STDIN"\nprintf \'%s\\n\' "$FAKE_REPLY"\nexit "${FAKE_EXIT:-0}"\n');
+  writeFileSync(fake, '#!/bin/sh\nprintf \'%s\\n\' "$@" > "$FAKE_ARGS"\ncat > "$FAKE_STDIN"\nprintf \'%s\\n\' "$FAKE_REPLY"\nexit "${FAKE_EXIT:-0}"\n');
   chmodSync(fake, 0o755);
   const prompt = join(dir, 'prompt.md');
   const packet = join(dir, 'packet.md');
   writeFileSync(prompt, 'PROMPT TEXT');
   writeFileSync(packet, 'PACKET TEXT');
-  return { bin, prompt, packet, stdin: join(dir, 'stdin.txt') };
+  return { bin, prompt, packet, stdin: join(dir, 'stdin.txt'), args: join(dir, 'args.txt') };
 }
 
 function run(s, args, env) {
   const r = spawnSync(process.execPath, [script, ...args], {
     encoding: 'utf8',
-    env: { ...process.env, PATH: `${s.bin}:${process.env.PATH}`, FAKE_STDIN: s.stdin, ...env },
+    env: { ...process.env, PATH: `${s.bin}:${process.env.PATH}`, FAKE_STDIN: s.stdin, FAKE_ARGS: s.args, ...env },
   });
   return { code: r.status, out: r.stdout };
 }
@@ -148,4 +148,12 @@ test('review-eval: --expect-risk never counts a none item', () => {
   const s = setup();
   const r = run(s, ['--prompt', s.prompt, '--packet', s.packet, '--expect', 'clear', '--expect-risk', 'none', '--runs', '1'], { FAKE_REPLY: `${CLEAR}\ncorrelated-risk:\n- none` });
   assert.equal(r.code, 1);
+});
+
+test('review-eval: claude runs on the pinned model with no tools and no user settings', () => {
+  const s = setup();
+  run(s, ['--packet', s.packet, '--prompt', s.prompt, '--expect', 'clear', '--runs', '1'], { FAKE_REPLY: CLEAR });
+  assert.deepEqual(readFileSync(s.args, 'utf8').replace(/\n$/, '').split('\n'), [
+    '-p', '--model', 'claude-opus-5-5', '--no-session-persistence', '--tools', '', '--setting-sources', 'project',
+  ]);
 });

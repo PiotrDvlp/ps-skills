@@ -47,7 +47,7 @@ function parse(argv) {
 }
 
 function callClaude(model, input) {
-  const args = ['-p', '--model', model, '--no-session-persistence', '--tools', ''];
+  const args = ['-p', '--model', model, '--no-session-persistence', '--tools', '', '--setting-sources', 'project'];
   const r = spawnSync('claude', args, { input, encoding: 'utf8', timeout: RUN_TIMEOUT_MS, killSignal: 'SIGKILL' });
   if (r.error) throw r.error;
   if (r.status !== 0) throw new Error(`claude exited ${r.status ?? r.signal}: ${r.stderr.trim()}`);
