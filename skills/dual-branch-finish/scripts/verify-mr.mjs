@@ -5,6 +5,10 @@ import { parseArgs } from 'node:util';
 
 const HELP = `Read-only GitLab MR handoff verifier (Node 22+, git, authenticated glab).
 Usage: node verify-mr.mjs --repo <path> --branch <branch> --phase before-push
+         [--title <planned title> [--title-pattern <regex>]]
+         (with --title, also checks the planned title against the pattern; the default is
+         type(scope)[PROJ-123]: subject, with scope, ticket and ! optional, or a
+         Revert "..." / Reapply "..." title; an invalid --title-pattern is unverified in any phase)
        node verify-mr.mjs --repo <path> --branch <branch> --target <base>
          --title <expected title> --description <draft.md> [--remote origin]
        node verify-mr.mjs --repo <path> --branch <branch> --target <base> --phase existing
@@ -34,6 +38,17 @@ function listMRs(branch, cwd, remoteUrl) {
   return rows.filter((m) => m.source_branch === branch && m.source_project_id === m.target_project_id);
 }
 
+const DEFAULT_TITLE_PATTERN = '^((feat|fix|chore|refactor|docs|test|perf|style|ci|build|revert)(\\([\\w./, -]+\\))?!?(\\[[A-Z][A-Z\\d]+-\\d+\\])?!?: \\S|(Revert|Reapply) ")';
+
+function compileTitlePattern(source = DEFAULT_TITLE_PATTERN) {
+  try { return new RegExp(source); } catch { throw new Error(`invalid --title-pattern: ${source}`); }
+}
+
+function titleFormatProblems(title, pattern) {
+  if (title === undefined) return [];
+  return pattern.test(title) ? [] : [`title-format: "${title}" does not match ${pattern.source}`];
+}
+
 function result(status, problems = [], mr) {
   return { status, problems, ...(mr ? { mr: mr.iid, url: mr.web_url } : {}) };
 }
@@ -50,17 +65,20 @@ function verify(v) {
     if (!expectedDescription.trim()) throw new Error('description draft is empty');
   }
   if (phase === 'existing' && !v.target) throw new Error('existing requires --target');
+  const titlePattern = compileTitlePattern(v['title-pattern']);
+  const titleProblems = phase === 'before-push' ? titleFormatProblems(v.title, titlePattern) : [];
   const remoteName = v.remote ?? 'origin';
   if (!remoteName || remoteName.startsWith('-')) throw new Error('invalid remote name');
   const remoteUrl = command('git', ['remote', 'get-url', remoteName], v.repo).trim();
   const matches = listMRs(v.branch, v.repo, remoteUrl);
   const open = matches.filter((m) => m.state === 'opened');
-  if (open.length > 1) return result('pending', ['ambiguous-mr: multiple open MRs for this branch']);
+  if (open.length > 1) return result('pending', ['ambiguous-mr: multiple open MRs for this branch', ...titleProblems]);
   if (!open.length) {
-    if (matches.length) return result('pending', ['inactive-mr: branch has only merged/closed MRs; use a fresh branch']);
-    return phase === 'before-push' ? result('ready-to-push') : result('pending', ['missing-mr: creation form has not become an open MR']);
+    if (matches.length) return result('pending', ['inactive-mr: branch has only merged/closed MRs; use a fresh branch', ...titleProblems]);
+    if (phase !== 'before-push') return result('pending', ['missing-mr: creation form has not become an open MR']);
+    return titleProblems.length ? result('pending', titleProblems) : result('ready-to-push');
   }
-  if (phase === 'before-push') return result('ready-to-push', [], open[0]);
+  if (phase === 'before-push') return titleProblems.length ? result('pending', titleProblems, open[0]) : result('ready-to-push', [], open[0]);
   const mr = glab(['mr', 'view', String(open[0].iid), '-F', 'json', '-R', remoteUrl], v.repo);
   if (!mr || mr.iid !== open[0].iid || !['opened', 'merged', 'closed'].includes(mr.state)) throw new Error('glab returned invalid MR details');
   const problems = [];
@@ -83,7 +101,7 @@ try {
   const { values } = parseArgs({ options: {
     repo: { type: 'string' }, branch: { type: 'string' }, target: { type: 'string' },
     title: { type: 'string' }, description: { type: 'string' }, phase: { type: 'string' },
-    remote: { type: 'string' }, help: { type: 'boolean' },
+    remote: { type: 'string' }, 'title-pattern': { type: 'string' }, help: { type: 'boolean' },
   } });
   if (values.help) { console.log(HELP); }
   else {
