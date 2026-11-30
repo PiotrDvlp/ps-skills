@@ -37,10 +37,15 @@ export const audit = (repo) =>
     return { ...row, ahead, behind, contained: ahead === 0 }
   })
 
-export const formatMr = (list) => (list.length ? list.map((m) => `!${m.iid} ${m.state}${m.draft ? ' draft' : ''}`).join(', ') : 'none')
+export const formatMr = (list) => {
+  if (!Array.isArray(list)) return 'unavailable'
+  if (!list.length) return 'none'
+  return list.map((m) => `!${m.iid} ${m.state}${m.draft ? ' draft' : ''}`).join(', ')
+}
 
 const mrFor = (repo, branch) => {
   const r = run('glab', ['mr', 'list', '--source-branch', branch, '--all', '-F', 'json'], repo)
+  if (r.status !== 0) return 'unavailable'
   try {
     return formatMr(JSON.parse(r.stdout))
   } catch {
