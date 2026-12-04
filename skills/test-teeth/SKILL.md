@@ -25,6 +25,8 @@ Flags:
 - `--vitest-bin PATH`: override `<root>/node_modules/.bin/vitest`.
 - `--list-only`: print the mutation plan without running vitest.
 
+Called in-process, `audit({ ..., changedLines: { 'src/x.ts': [[10, 14]] } })` plans built-in and template mutants only on those lines of each named implementation file (repo-relative path, 1-based inclusive ranges); a file without an entry is sampled whole. `changedLineRanges(diffText)` turns `git diff -U0` hunks into such ranges, and `SUPPORTS_CHANGED_LINES` lets a caller check that the installed copy has the option.
+
 Exit 0 means a report was produced; 2 means the baseline was not green; 3 means usage failure, manifest conflict, concurrent edit, another audit on the root, an unsafe manifest directory, a Stryker report whose killed mutants lack `killedBy`, a Stryker report run with bail on, `--feature` outside `--root`, or missing/broken vitest discovery; 130 means SIGINT or SIGTERM interrupted vitest.
 
 ## Read the report
