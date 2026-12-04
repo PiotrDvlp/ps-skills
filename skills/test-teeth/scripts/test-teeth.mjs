@@ -5,8 +5,10 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
-export { planMutations, applyMutation, maskedRanges, safeMatches } from './mutation-ops.mjs';
+export { planMutations, applyMutation, maskedRanges, safeMatches, changedLineRanges } from './mutation-ops.mjs';
 import { planMutations, applyMutation, maskedRanges, safeMatches } from './mutation-ops.mjs';
+
+export const SUPPORTS_CHANGED_LINES = true;
 
 export function sha256(buf) { return createHash('sha256').update(buf).digest('hex'); }
 export function manifestDir(root) { return join(tmpdir(), 'test-teeth', createHash('sha1').update(root).digest('hex')); }
@@ -286,7 +288,12 @@ export function planAll(files, { maxMutations = 30, manual = [] } = {}) {
   });
   const perFile = files.map((f) => {
     const builtIn = planMutations([f], { maxMutations, manual: [] });
-    const template = f.path.endsWith('.vue') ? templateMutations(f.path, f.source) : [];
+    const onChangedLine = (m) => {
+      if (!Array.isArray(f.changedLines)) return true;
+      const line = f.source.slice(0, m.at).split('\n').length;
+      return f.changedLines.some(([s, e]) => line >= s && line <= e);
+    };
+    const template = f.path.endsWith('.vue') ? templateMutations(f.path, f.source).filter(onChangedLine) : [];
     return [...template, ...builtIn];
   });
   const planned = [...manualPlanned, ...interleave(perFile, Math.max(0, maxMutations - manualPlanned.length))];
@@ -491,9 +498,10 @@ export async function audit(opts) {
       throw err;
     }
     const cases = parseList(listJson, root);
-    const implFiles = [...new Set([...implBySpec.values()].filter(Boolean))].map((file) => ({
-      path: relative(root, file).split(sep).join('/'), file, source: readFileSync(file, 'utf8'),
-    }));
+    const implFiles = [...new Set([...implBySpec.values()].filter(Boolean))].map((file) => {
+      const path = relative(root, file).split(sep).join('/');
+      return { path, file, source: readFileSync(file, 'utf8'), changedLines: opts.changedLines?.[path] };
+    });
     entries = implFiles.map((f) => ({ path: f.file, key: sha256(Buffer.from(f.file)).slice(0, 16), originalHash: sha256(Buffer.from(f.source)), mutatedHash: null, original: Buffer.from(f.source) }));
     for (const s of specs) {
       const src = readFileSync(s);

@@ -168,6 +168,17 @@ test('planning: planAll wires template mutations after manual and before built-i
   assert.equal(ms.every((m) => m.file === 'C.vue'), true);
 });
 
+test('planning: planAll keeps only changed-line mutants', () => {
+  const source = '<template>\n  <div v-if="ok">x</div>\n  <p v-if="other">y</p>\n</template>\n<script setup lang="ts">\nconst ok = a === b\nconst other = c === d\n</script>';
+  const lineOf = (m) => source.slice(0, m.at).split('\n').length;
+  const all = tt.planAll([{ path: 'C.vue', file: '/r/C.vue', source }], { maxMutations: 20 });
+  assert.equal(new Set(all.map(lineOf)).size > 2, true);
+  const ms = tt.planAll([{ path: 'C.vue', file: '/r/C.vue', source, changedLines: [[3, 3], [7, 7]] }], { maxMutations: 20 });
+  assert.equal(ms.some((m) => m.kind.startsWith('template-') && lineOf(m) === 3), true);
+  assert.equal(ms.some((m) => m.kind === 'equality' && lineOf(m) === 7), true);
+  assert.deepEqual([...new Set(ms.map(lineOf))].sort(), [3, 7]);
+});
+
 test('planning: planAll throws on a manual entry naming an unknown file', () => {
   assert.throws(
     () => tt.planAll(
@@ -1548,6 +1559,16 @@ test('integration: vitest3 real run on the mini fixture', VITEST_TEST_OPTIONS, (
     const listed = spawnSync(process.execPath, [SCRIPT, 'audit', '--root', root, '--feature', '.', '--max-mutations', '2', '--list-only'], { encoding: 'utf8' });
     assert.equal(listed.status, 0, listed.stderr);
     assert.equal(listed.stdout.trim().split('\n').length, 2);
+  } finally { rmSync(root, { recursive: true, force: true }); rmSync(tt.manifestDir(root), { recursive: true, force: true }); }
+});
+
+test('integration: audit mutates only the changed lines it is given', VITEST_TEST_OPTIONS, async () => {
+  const root = miniWithVitest();
+  try {
+    const r = await tt.audit({ root, feature: '.', maxMutations: 10, changedLines: { 'sum.ts': [[3, 3]] }, log: () => {} });
+    assert.equal(r.mutants.length > 0, true);
+    assert.deepEqual([...new Set(r.mutants.map((m) => m.line))], [3]);
+    assert.equal(readFileSync(join(root, 'sum.ts'), 'utf8'), readFileSync(join(FIX, 'mini', 'sum.ts'), 'utf8'));
   } finally { rmSync(root, { recursive: true, force: true }); rmSync(tt.manifestDir(root), { recursive: true, force: true }); }
 });
 
