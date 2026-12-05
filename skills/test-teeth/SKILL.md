@@ -27,6 +27,8 @@ Flags:
 
 Called in-process, `audit({ ..., changedLines: { 'src/x.ts': [[10, 14]] } })` plans built-in and template mutants only on those lines of each named implementation file (repo-relative path, 1-based inclusive ranges); a file without an entry is sampled whole. `changedLineRanges(diffText)` turns `git diff -U0` hunks into such ranges, and `SUPPORTS_CHANGED_LINES` lets a caller check that the installed copy has the option.
 
+`audit({ ..., mapImports: true, aliases: { '~/': 'src/' } })` maps a spec with no same-named sibling to the source files it imports by value (static `from` and dynamic `import()`; `import type`, imports of only `type` names, and modules the spec passes to `vi.mock` are skipped). Relative and aliased specifiers resolve to `.ts`, `.vue`, `.js` or `/index.ts`; packages, `__tests__`, `__mocks__`, `testUtils`, `.d.ts`, test files and any target whose real path leaves `--root` are dropped. A case mapped to several files reads `k in N files`. `SUPPORTS_IMPORT_MAPPING` marks a copy with the option; the CLI keeps sibling mapping.
+
 Exit 0 means a report was produced; 2 means the baseline was not green; 3 means usage failure, manifest conflict, concurrent edit, another audit on the root, an unsafe manifest directory, a Stryker report whose killed mutants lack `killedBy`, a Stryker report run with bail on, `--feature` outside `--root`, or missing/broken vitest discovery; 130 means SIGINT or SIGTERM interrupted vitest.
 
 ## Read the report
@@ -51,7 +53,7 @@ Exit 0 means a report was produced; 2 means the baseline was not green; 3 means 
 - `not verified: duplicate identity`: reporter identities collide.
 - `not verified: unsupported call shape`: the call could not be located.
 - `not verified: spec not in audited set`: vitest listed a spec outside the scan.
-- `not verified: no impl mapped`: no sibling `.ts` or `.vue` implementation exists.
+- `not verified: no impl mapped`: no sibling `.ts` or `.vue` implementation exists, and with `mapImports` the spec imports no source file either.
 - `not verified: no valid mutants on <impl>`: the mapped implementation had no attributed valid mutant, so other implementations' evidence cannot justify removal.
 - `not verified: not matched in reporter output`: the baseline reporter omitted the listed case, so it was never trimmed.
 - `not verified: runtime failure on [ids]`: crashes make deletion evidence unreliable.

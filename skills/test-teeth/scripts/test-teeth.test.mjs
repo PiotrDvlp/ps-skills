@@ -4,7 +4,7 @@ import { readFileSync, mkdtempSync, writeFileSync, mkdirSync, rmSync, symlinkSyn
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const FIX = join(HERE, '..', 'fixtures');
@@ -1544,6 +1544,125 @@ test('report: the Limits section names the Stryker bail state', () => {
   assert.match(tt.renderReport(MINIMAL_RESULT), /^- Stryker report: none$/m);
 });
 
+function importRepo(files) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'tt-map-')));
+  for (const [rel, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, rel)), { recursive: true });
+    writeFileSync(join(root, rel), text);
+  }
+  return root;
+}
+
+const ALIASES = { '~/': 'src/', '@/': 'src/' };
+
+test('discovery: mapImpls resolves value imports in source order and skips non-source, type-only and mocked targets', () => {
+  const x = 'export const x = 1\n';
+  const spec = [
+    "const D = (await import('../dyn')).default",
+    "import { a } from '../a'",
+    "import B from '~/B.vue'",
+    'import {',
+    '  lib,',
+    "} from '@/lib'",
+    "import type { T } from '../types'",
+    "import { vi } from 'vitest'",
+    "import { m } from '../__mocks__/m'",
+    "import { t } from '~/testUtils/t'",
+    "import '../side'",
+    "import { h } from './helper'",
+    "import { o } from '../other.test'",
+    "import { e } from '../env.d'",
+    "import { a as again } from '../a'",
+    "import { a as viaLink } from '../linkdir/a'",
+    "import { type U, type V } from '../typesOnly'",
+    "import { mocked } from '../mocked'",
+    "vi.mock('../mocked')",
+    "vi.mock(import('../lazy'), () => ({}))",
+    "const P = (await import('pkg')).default",
+  ].join('\n');
+  const real = importRepo({
+    'src/a.ts': x, 'src/B.vue': '<template><div/></template>\n', 'src/lib/index.ts': x, 'src/types.ts': x, 'src/dyn.ts': x,
+    'src/__mocks__/m.ts': x, 'src/testUtils/t.ts': x, 'src/side.ts': x, 'src/__tests__/helper.ts': x, 'src/other.test.ts': x, 'src/env.d.ts': x,
+    'src/typesOnly.ts': x, 'src/mocked.ts': x, 'src/lazy.ts': x,
+    'src/__tests__/Thing.test.ts': spec,
+  });
+  symlinkSync(join(real, 'src'), join(real, 'src', 'linkdir'));
+  const root = `${real}-link`;
+  symlinkSync(real, root);
+  try {
+    const got = tt.mapImpls(join(root, 'src/__tests__/Thing.test.ts'), { root, aliases: ALIASES });
+    assert.deepEqual(got.map((f) => f.slice(root.length + 1)), ['src/dyn.ts', 'src/a.ts', 'src/B.vue', 'src/lib/index.ts']);
+  } finally { rmSync(root, { force: true }); rmSync(real, { recursive: true, force: true }); }
+});
+
+test('discovery: mapImpls prefers the sibling and needs aliases to resolve aliased specifiers', () => {
+  const root = importRepo({
+    'src/a.ts': 'export const a = 1\n', 'src/B.vue': '<template><div/></template>\n',
+    'src/__tests__/a.test.ts': "import B from '../B.vue'\n",
+    'src/__tests__/Alias.test.ts': "import B from '~/B.vue'\n",
+  });
+  try {
+    assert.deepEqual(tt.mapImpls(join(root, 'src/__tests__/a.test.ts'), { root, aliases: ALIASES }), [join(root, 'src/a.ts')]);
+    assert.deepEqual(tt.mapImpls(join(root, 'src/__tests__/Alias.test.ts'), { root }), []);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('discovery: mapImpls drops targets whose real path leaves the root', () => {
+  const outside = realpathSync(mkdtempSync(join(tmpdir(), 'tt-out-')));
+  writeFileSync(join(outside, 'target.ts'), 'export const t = 1\n');
+  const root = importRepo({ 'src/a.ts': 'export const a = 1\n' });
+  symlinkSync(join(outside, 'target.ts'), join(root, 'src', 'linked.ts'));
+  const up = relative(join(root, 'src'), join(outside, 'target'));
+  writeFileSync(join(root, 'src', 'Spec.test.ts'), `import { l } from './linked'\nimport { t } from '${up}'\nimport { a } from './a'\n`);
+  try {
+    assert.deepEqual(tt.mapImpls(join(root, 'src', 'Spec.test.ts'), { root }), [join(root, 'src', 'a.ts')]);
+  } finally { rmSync(root, { recursive: true, force: true }); rmSync(outside, { recursive: true, force: true }); }
+});
+
+function greenRun(spec, names) {
+  const results = names.map((title, i) => ({ title, location: { line: i + 2 }, status: 'passed', failureMessages: [] }));
+  return (args) => {
+    if (args[0] === 'list') return { status: 0, stdout: JSON.stringify(names.map((name, i) => ({ file: spec, name, location: { line: i + 2 } }))), stderr: '' };
+    const out = args.find((a) => a.startsWith('--outputFile=')).slice(13);
+    writeFileSync(out, JSON.stringify({ numFailedTests: 0, numPassedTests: names.length, testResults: [{ name: spec, status: 'passed', assertionResults: results }] }));
+    return { status: 0, stdout: '', stderr: '' };
+  };
+}
+
+const SUM_TS = 'export function sum(a: number, b: number): number {\n  if (a === 0) return b\n  return a + b\n}\n';
+
+test('audit: a spec with no sibling stays unmapped unless mapImports is set', async () => {
+  const root = importRepo({ 'sum.ts': SUM_TS, '__tests__/adder.test.ts': "import { sum } from '../sum'\nit('adds', () => {})\n" });
+  const spec = join(root, '__tests__', 'adder.test.ts');
+  try {
+    const off = await tt.audit({ root, feature: '.', maxMutations: 1, run: greenRun(spec, ['adds']), log: () => {} });
+    assert.equal(off.verdicts[0].result, 'killed none of 0 sampled mutants (0 in mapped impl)');
+    assert.deepEqual(off.unmapped, ['__tests__/adder.test.ts']);
+    const on = await tt.audit({ root, feature: '.', maxMutations: 1, mapImports: true, run: greenRun(spec, ['adds']), log: () => {} });
+    assert.equal(on.verdicts[0].result, 'killed none of 1 sampled mutants (1 in sum.ts)');
+    assert.deepEqual(on.unmapped, []);
+  } finally { rmSync(root, { recursive: true, force: true }); rmSync(tt.manifestDir(root), { recursive: true, force: true }); }
+});
+
+test('audit: mapImports counts valid mutants over all mapped files and never writes a symlinked target outside the root', async () => {
+  const outside = realpathSync(mkdtempSync(join(tmpdir(), 'tt-out-')));
+  const outsideSource = 'export function far(a: number): number {\n  if (a === 0) return 1\n  return a + 1\n}\n';
+  writeFileSync(join(outside, 'far.ts'), outsideSource);
+  const root = importRepo({
+    'sum.ts': SUM_TS,
+    'mul.ts': 'export function mul(a: number, b: number): number {\n  if (a === 1) return b\n  return a * b\n}\n',
+    '__tests__/adder.test.ts': "import { sum } from '../sum'\nimport { mul } from '../mul'\nimport { far } from '../far'\nit('adds', () => {})\n",
+  });
+  symlinkSync(join(outside, 'far.ts'), join(root, 'far.ts'));
+  const spec = join(root, '__tests__', 'adder.test.ts');
+  try {
+    const r = await tt.audit({ root, feature: '.', maxMutations: 4, mapImports: true, run: greenRun(spec, ['adds']), log: () => {} });
+    assert.deepEqual([...new Set(r.mutants.map((m) => m.file))].sort(), ['mul.ts', 'sum.ts']);
+    assert.equal(r.verdicts[0].result, 'killed none of 4 sampled mutants (4 in 2 files)');
+    assert.equal(readFileSync(join(outside, 'far.ts'), 'utf8'), outsideSource);
+  } finally { rmSync(root, { recursive: true, force: true }); rmSync(outside, { recursive: true, force: true }); rmSync(tt.manifestDir(root), { recursive: true, force: true }); }
+});
+
 test('integration: vitest3 real run on the mini fixture', VITEST_TEST_OPTIONS, () => {
   const root = miniWithVitest();
   try {
@@ -1568,6 +1687,20 @@ test('integration: audit mutates only the changed lines it is given', VITEST_TES
     const r = await tt.audit({ root, feature: '.', maxMutations: 10, changedLines: { 'sum.ts': [[3, 3]] }, log: () => {} });
     assert.equal(r.mutants.length > 0, true);
     assert.deepEqual([...new Set(r.mutants.map((m) => m.line))], [3]);
+    assert.equal(readFileSync(join(root, 'sum.ts'), 'utf8'), readFileSync(join(FIX, 'mini', 'sum.ts'), 'utf8'));
+  } finally { rmSync(root, { recursive: true, force: true }); rmSync(tt.manifestDir(root), { recursive: true, force: true }); }
+});
+
+test('integration: mapImports credits a spec without a sibling with kills on the file it imports', VITEST_TEST_OPTIONS, async () => {
+  const root = miniWithVitest();
+  try {
+    rmSync(join(root, '__tests__', 'sum.test.ts'));
+    writeFileSync(join(root, '__tests__', 'adder.test.ts'), readFileSync(join(FIX, 'mini', '__tests__', 'sum.test.ts')));
+    const r = await tt.audit({ root, feature: '.', maxMutations: 2, mapImports: true, log: () => {} });
+    const adds = r.verdicts.find((v) => v.name === 'sum > adds');
+    const taut = r.verdicts.find((v) => v.name === 'sum > tautology');
+    assert.match(adds.result, /^killed \[M0[12](, M0[12])?\]$/);
+    assert.equal(taut.result, 'killed none of 2 sampled mutants (2 in sum.ts)');
     assert.equal(readFileSync(join(root, 'sum.ts'), 'utf8'), readFileSync(join(FIX, 'mini', 'sum.ts'), 'utf8'));
   } finally { rmSync(root, { recursive: true, force: true }); rmSync(tt.manifestDir(root), { recursive: true, force: true }); }
 });

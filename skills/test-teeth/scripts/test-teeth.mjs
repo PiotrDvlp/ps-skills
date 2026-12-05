@@ -9,6 +9,7 @@ export { planMutations, applyMutation, maskedRanges, safeMatches, changedLineRan
 import { planMutations, applyMutation, maskedRanges, safeMatches } from './mutation-ops.mjs';
 
 export const SUPPORTS_CHANGED_LINES = true;
+export const SUPPORTS_IMPORT_MAPPING = true;
 
 export function sha256(buf) { return createHash('sha256').update(buf).digest('hex'); }
 export function manifestDir(root) { return join(tmpdir(), 'test-teeth', createHash('sha1').update(root).digest('hex')); }
@@ -191,6 +192,46 @@ export function mapImpl(specAbs, exists = existsSync) {
     if (exists(candidate)) return candidate;
   }
   return null;
+}
+
+const STATIC_IMPORT_RE = /^\s*import\s+(type\s+)?([^;'"]*?)\bfrom\s*['"]([^'"]+)['"]/gm;
+const DYNAMIC_IMPORT_RE = /\bimport\(\s*['"]([^'"]+)['"]\s*\)/g;
+const MOCK_RE = /\bvi\.(?:mock|doMock)\(\s*(?:import\(\s*)?['"]([^'"]+)['"]/g;
+const SOURCE_FILE_RE = /\.(ts|vue|js)$/;
+const NOT_SOURCE_RE = /(^|\/)(__tests__|__mocks__|testUtils)\/|\.d\.ts$|\.(test|spec)\.ts$/;
+
+const typeOnly = (clause) => {
+  const c = clause.trim();
+  return /^\{[^}]*\}$/.test(c) && c.slice(1, -1).split(',').map((s) => s.trim()).filter(Boolean).every((s) => /^type\s/.test(s));
+};
+
+/**
+ * The sibling implementation when one exists; otherwise the in-root source files the spec
+ * imports by value (static `from`, dynamic `import()`) and does not `vi.mock`, in source order,
+ * each as `root` joined with its real path relative to the real root. `aliases` maps a specifier
+ * prefix to a root-relative folder, for example `{ '~/': 'src/' }`.
+ */
+export function mapImpls(specAbs, { root, aliases = {} }) {
+  const sibling = mapImpl(specAbs);
+  if (sibling) return [sibling];
+  const source = readFileSync(specAbs, 'utf8');
+  const rootReal = realpathSync(root);
+  const target = (spec) => {
+    const alias = Object.keys(aliases).find((prefix) => spec.startsWith(prefix));
+    const base = spec.startsWith('.') ? resolve(dirname(specAbs), spec) : alias ? resolve(root, aliases[alias], spec.slice(alias.length)) : null;
+    if (!base) return null;
+    const file = [base, `${base}.ts`, `${base}.vue`, `${base}.js`, join(base, 'index.ts')].find((p) => SOURCE_FILE_RE.test(p) && existsSync(p) && statSync(p).isFile());
+    if (!file) return null;
+    const real = realpathSync(file);
+    const rel = relative(rootReal, real).split(sep).join('/');
+    return inside(rootReal, real) && !NOT_SOURCE_RE.test(rel) ? join(root, rel) : null;
+  };
+  const mocked = new Set([...source.matchAll(MOCK_RE)].map((m) => target(m[1])).filter(Boolean));
+  const files = [
+    ...[...source.matchAll(STATIC_IMPORT_RE)].filter((m) => !m[1] && !typeOnly(m[2])).map((m) => [m.index, m[3]]),
+    ...[...source.matchAll(DYNAMIC_IMPORT_RE)].map((m) => [m.index, m[1]]),
+  ].sort((a, b) => a[0] - b[0]).map(([, s]) => target(s));
+  return [...new Set(files.filter((f) => f && !mocked.has(f)))];
 }
 
 export function attribute(report, cases, root) {
@@ -486,8 +527,8 @@ export async function audit(opts) {
     };
     try {
     const specs = walk(featureAbs, (p) => /\.(test|spec)\.ts$/.test(p), [], rootReal);
-    const implBySpec = new Map(specs.map((s) => [s, mapImpl(s)]));
-    const unmapped = specs.filter((s) => !implBySpec.get(s)).map((s) => relative(root, s).split(sep).join('/'));
+    const implsBySpec = new Map(specs.map((s) => [s, opts.mapImports ? mapImpls(s, { root, aliases: opts.aliases }) : [mapImpl(s)].filter(Boolean)]));
+    const unmapped = specs.filter((s) => !implsBySpec.get(s).length).map((s) => relative(root, s).split(sep).join('/'));
     const listOut = run(['list', ...(filter ? [filter] : []), '--root', root, '--json', '--includeTaskLocation', '--no-cache'], root);
     let listJson;
     try { listJson = JSON.parse(listOut.stdout); } catch { listJson = null; }
@@ -498,7 +539,7 @@ export async function audit(opts) {
       throw err;
     }
     const cases = parseList(listJson, root);
-    const implFiles = [...new Set([...implBySpec.values()].filter(Boolean))].map((file) => {
+    const implFiles = [...new Set([...implsBySpec.values()].flat())].map((file) => {
       const path = relative(root, file).split(sep).join('/');
       return { path, file, source: readFileSync(file, 'utf8'), changedLines: opts.changedLines?.[path] };
     });
@@ -562,16 +603,17 @@ export async function audit(opts) {
       const base = baseAttr.byCase.get(c.id);
       const k = kills.get(c.id);
       const runtime = runtimeByCase.get(c.id);
-      const impl = implBySpec.get(join(root, c.spec));
-      const implRel = impl ? relative(root, impl).split(sep).join('/') : null;
-      const sample = implRel ? `${validByImpl.get(implRel) ?? 0} in ${basename(implRel)}` : '0 in mapped impl';
+      const implRels = (implsBySpec.get(join(root, c.spec)) ?? []).map((f) => relative(root, f).split(sep).join('/'));
+      const implLabel = implRels.length === 1 ? basename(implRels[0]) : `${implRels.length} files`;
+      const implValid = implRels.reduce((n, f) => n + (validByImpl.get(f) ?? 0), 0);
+      const sample = implRels.length ? `${implValid} in ${implLabel}` : '0 in mapped impl';
       let result = base?.status === 'missing' ? 'not matched in reporter output' : base?.status === 'skipped' ? 'skipped at baseline' : k.length ? `killed [${k.join(', ')}]` : `killed none of ${sampled} sampled mutants (${sample})`;
       if (base?.status !== 'missing' && !k.length && runtime.length) result += `; runtime failure on [${runtime.join(', ')}]`;
       let deletion = base?.status === 'missing' ? 'not verified: not matched in reporter output' : k.length || base?.status === 'skipped' ? 'keep' : null;
       if (!k.length && base?.status !== 'skipped' && base?.status !== 'missing') {
         if (mutants.length === 0) deletion = 'not verified: no mutants planned';
-        else if (!impl && specs.some((s) => relative(root, s).split(sep).join('/') === c.spec)) deletion = 'not verified: no impl mapped';
-        else if (implRel && (validByImpl.get(implRel) ?? 0) === 0) deletion = `not verified: no valid mutants on ${basename(implRel)}`;
+        else if (!implRels.length && specs.some((s) => relative(root, s).split(sep).join('/') === c.spec)) deletion = 'not verified: no impl mapped';
+        else if (implRels.length && implValid === 0) deletion = `not verified: no valid mutants on ${implLabel}`;
         else if (runtime.length) deletion = `not verified: runtime failure on [${runtime.join(', ')}]`;
       }
       return { id: c.id, spec: c.spec, name: c.name, line: c.line, result, deletion };
