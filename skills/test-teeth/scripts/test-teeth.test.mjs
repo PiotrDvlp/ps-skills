@@ -588,13 +588,15 @@ test('discovery: walk visits a real directory only once through cyclic symlinks'
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test('audit: SIGKILL timeout is caught unattributed', async () => {
-  const root = miniRepo();
-  try {
-    const r = await tt.audit({ root, feature: '.', maxMutations: 1, strykerKills: () => 0, run: fakeRunner(root, [{ report: 'reporter/green.json' }, { report: 'reporter/green.json', status: null, signal: 'SIGKILL' }, { report: 'reporter/green.json' }]), log: () => {} });
-    assert.equal(r.mutants[0].state, 'caught, unattributed');
-    assert.equal(r.verdicts.every((v) => v.deletion === 'not verified: no valid mutants on sum.ts'), true);
-  } finally { rmSync(root, { recursive: true, force: true }); }
+test('audit: a SIGKILL timeout or another signal with a clean report is caught unattributed', async () => {
+  for (const signal of ['SIGKILL', 'SIGABRT']) {
+    const root = miniRepo();
+    try {
+      const r = await tt.audit({ root, feature: '.', maxMutations: 1, strykerKills: () => 0, run: fakeRunner(root, [{ report: 'reporter/green.json' }, { report: 'reporter/green.json', status: null, signal }, { report: 'reporter/green.json' }]), log: () => {} });
+      assert.equal(r.mutants[0].state, 'caught, unattributed');
+      assert.equal(r.verdicts.every((v) => v.deletion === 'not verified: no valid mutants on sum.ts'), true);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  }
 });
 
 test('audit: SIGKILL without reporter output is caught unattributed and defaultRun enforces its timeout', async () => {
@@ -890,7 +892,7 @@ test('audit: distinct tests sharing one source line are not trimmed', async () =
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test('audit: missing or bad mutant JSON is invalid; unattributed nonzero exit is caught', async () => {
+test('audit: missing or bad mutant JSON is invalid; nonzero exit with a clean report is an unhandled-error survivor', async () => {
   for (const mode of ['missing', 'unparseable', 'exit']) {
     const root = miniRepo();
     let n = 0;
@@ -907,7 +909,9 @@ test('audit: missing or bad mutant JSON is invalid; unattributed nonzero exit is
     };
     try {
       const r = await tt.audit({ root, feature: '.', maxMutations: 1, strykerKills: () => 0, run, log: () => {} });
-      assert.equal(r.mutants[0].state, mode === 'exit' ? 'caught, unattributed' : 'invalid');
+      assert.equal(r.mutants[0].state, mode === 'exit' ? 'survived (unhandled error)' : 'invalid');
+      assert.match(r.verdicts[0].result, mode === 'exit' ? /killed none of 1 sampled mutants/ : /killed none of 0 sampled mutants/);
+      if (mode === 'exit') assert.equal(r.verdicts.every((v) => v.deletion === `not verified: unhandled error under [${r.mutants[0].id}]`), true);
     } finally { rmSync(root, { recursive: true, force: true }); }
   }
 });

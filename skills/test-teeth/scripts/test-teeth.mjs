@@ -582,7 +582,9 @@ export async function audit(opts) {
         else if (r.reportInvalid) attr = { mutantState: 'invalid', byCase: new Map(), runtimeFailures: [] };
         else {
           attr = attribute(r.json, cases, root);
-          if ((r.status !== 0 || r.signal || r.error?.code === 'ETIMEDOUT') && attr.mutantState === 'survived' && attr.runtimeFailures.length === 0) attr.mutantState = 'caught, unattributed';
+          const unattributed = attr.mutantState === 'survived' && attr.runtimeFailures.length === 0;
+          if (unattributed && r.signal) attr.mutantState = 'caught, unattributed';
+          else if (unattributed && r.status !== 0) attr.mutantState = 'survived (unhandled error)';
         }
       } finally {
         const restored = restoreEntry(entry);
@@ -606,6 +608,7 @@ export async function audit(opts) {
       const implRels = (implsBySpec.get(join(root, c.spec)) ?? []).map((f) => relative(root, f).split(sep).join('/'));
       const implLabel = implRels.length === 1 ? basename(implRels[0]) : `${implRels.length} files`;
       const implValid = implRels.reduce((n, f) => n + (validByImpl.get(f) ?? 0), 0);
+      const unhandled = mutantRows.filter((row) => row.state === 'survived (unhandled error)' && implRels.includes(row.file)).map((row) => row.id);
       const sample = implRels.length ? `${implValid} in ${implLabel}` : '0 in mapped impl';
       let result = base?.status === 'missing' ? 'not matched in reporter output' : base?.status === 'skipped' ? 'skipped at baseline' : k.length ? `killed [${k.join(', ')}]` : `killed none of ${sampled} sampled mutants (${sample})`;
       if (base?.status !== 'missing' && !k.length && runtime.length) result += `; runtime failure on [${runtime.join(', ')}]`;
@@ -615,6 +618,7 @@ export async function audit(opts) {
         else if (!implRels.length && specs.some((s) => relative(root, s).split(sep).join('/') === c.spec)) deletion = 'not verified: no impl mapped';
         else if (implRels.length && implValid === 0) deletion = `not verified: no valid mutants on ${implLabel}`;
         else if (runtime.length) deletion = `not verified: runtime failure on [${runtime.join(', ')}]`;
+        else if (unhandled.length) deletion = `not verified: unhandled error under [${unhandled.join(', ')}]`;
       }
       return { id: c.id, spec: c.spec, name: c.name, line: c.line, result, deletion };
     });

@@ -55,6 +55,7 @@ Exit 0 means a report was produced; 2 means the baseline was not green; 3 means 
 - `not verified: spec not in audited set`: vitest listed a spec outside the scan.
 - `not verified: no impl mapped`: no sibling `.ts` or `.vue` implementation exists, and with `mapImports` the spec imports no source file either.
 - `not verified: no valid mutants on <impl>`: the mapped implementation had no attributed valid mutant, so other implementations' evidence cannot justify removal.
+- `not verified: unhandled error under [ids]`: these mutants of the mapped implementation failed the run through an error outside every test; the case may be the one that triggers it, and the deletion check on unmutated source cannot tell.
 - `not verified: not matched in reporter output`: the baseline reporter omitted the listed case, so it was never trimmed.
 - `not verified: runtime failure on [ids]`: crashes make deletion evidence unreliable.
 - `not verified: shared each() call`: rows share a call and not all are verifiable zero-kill cases.
@@ -66,7 +67,8 @@ Exit 0 means a report was produced; 2 means the baseline was not green; 3 means 
 - Mutant `survived`: no case killed it.
 - Mutant `survived (runtime failure in K cases)`: no assertion killed it, while K cases crashed.
 - Mutant `invalid`: the mutation or reporter output could not provide valid evidence.
-- Mutant `caught, unattributed`: vitest failed or timed out without attribution to a failed case.
+- Mutant `survived (unhandled error)`: no case failed, but vitest exited non-zero with a valid report, for example on an error thrown outside every test.
+- Mutant `caught, unattributed`: vitest timed out or was killed by a signal without attribution to a failed case.
 
 ## Before deleting
 
