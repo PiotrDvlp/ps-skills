@@ -206,16 +206,21 @@ const typeOnly = (clause) => {
 };
 
 /**
- * The sibling implementation when one exists; otherwise the in-root source files the spec
- * imports by value (static `from`, dynamic `import()`) and does not `vi.mock`, in source order,
- * each as `root` joined with its real path relative to the real root. `aliases` maps a specifier
- * prefix to a root-relative folder, for example `{ '~/': 'src/' }`.
+ * The sibling implementation first, when one exists (kept even if the spec mocks it), then the
+ * in-root source files the spec imports by value (static `from`, dynamic `import()`) and does not
+ * `vi.mock`, in source order, without duplicates. Each file is `root` joined with its real path
+ * relative to the real root; a file whose real path leaves the root is dropped. `aliases` maps a
+ * specifier prefix to a root-relative folder, for example `{ '~/': 'src/' }`.
  */
 export function mapImpls(specAbs, { root, aliases = {} }) {
-  const sibling = mapImpl(specAbs);
-  if (sibling) return [sibling];
   const source = readFileSync(specAbs, 'utf8');
   const rootReal = realpathSync(root);
+  const underRoot = (file) => {
+    const real = realpathSync(file);
+    return inside(rootReal, real) ? join(root, relative(rootReal, real).split(sep).join('/')) : null;
+  };
+  const found = mapImpl(specAbs);
+  const sibling = found && underRoot(found);
   const target = (spec) => {
     const alias = Object.keys(aliases).find((prefix) => spec.startsWith(prefix));
     const base = spec.startsWith('.') ? resolve(dirname(specAbs), spec) : alias ? resolve(root, aliases[alias], spec.slice(alias.length)) : null;
@@ -231,7 +236,7 @@ export function mapImpls(specAbs, { root, aliases = {} }) {
     ...[...source.matchAll(STATIC_IMPORT_RE)].filter((m) => !m[1] && !typeOnly(m[2])).map((m) => [m.index, m[3]]),
     ...[...source.matchAll(DYNAMIC_IMPORT_RE)].map((m) => [m.index, m[1]]),
   ].sort((a, b) => a[0] - b[0]).map(([, s]) => target(s));
-  return [...new Set(files.filter((f) => f && !mocked.has(f)))];
+  return [...new Set([sibling, ...files.filter((f) => f && !mocked.has(f))].filter(Boolean))];
 }
 
 export function attribute(report, cases, root) {
