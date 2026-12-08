@@ -1599,15 +1599,39 @@ test('discovery: mapImpls resolves value imports in source order and skips non-s
   } finally { rmSync(root, { force: true }); rmSync(real, { recursive: true, force: true }); }
 });
 
-test('discovery: mapImpls prefers the sibling and needs aliases to resolve aliased specifiers', () => {
+test('discovery: mapImpls lists the sibling first, then its imports, and needs aliases to resolve aliased specifiers', () => {
   const root = importRepo({
     'src/a.ts': 'export const a = 1\n', 'src/B.vue': '<template><div/></template>\n',
     'src/__tests__/a.test.ts': "import B from '../B.vue'\n",
     'src/__tests__/Alias.test.ts': "import B from '~/B.vue'\n",
   });
   try {
-    assert.deepEqual(tt.mapImpls(join(root, 'src/__tests__/a.test.ts'), { root, aliases: ALIASES }), [join(root, 'src/a.ts')]);
+    assert.deepEqual(tt.mapImpls(join(root, 'src/__tests__/a.test.ts'), { root, aliases: ALIASES }), [join(root, 'src/a.ts'), join(root, 'src/B.vue')]);
     assert.deepEqual(tt.mapImpls(join(root, 'src/__tests__/Alias.test.ts'), { root }), []);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('discovery: mapImpls lists a sibling the spec also imports once, under a symlinked root', () => {
+  const real = importRepo({
+    'src/a.ts': 'export const a = 1\n', 'src/B.vue': '<template><div/></template>\n',
+    'src/__tests__/a.test.ts': "import { a } from '../a'\nimport B from '../B.vue'\n",
+  });
+  const root = `${real}-link`;
+  symlinkSync(real, root);
+  try {
+    assert.deepEqual(tt.mapImpls(join(real, 'src/__tests__/a.test.ts'), { root }), [join(root, 'src/a.ts'), join(root, 'src/B.vue')]);
+  } finally { rmSync(root, { force: true }); rmSync(real, { recursive: true, force: true }); }
+});
+
+test('discovery: mapImpls keeps the sibling and drops a mocked import', () => {
+  const root = importRepo({
+    'src/a.ts': 'export const a = 1\n', 'src/c.ts': 'export const c = 1\n', 'src/B.vue': '<template><div/></template>\n',
+    'src/__tests__/a.test.ts': "import { c } from '../c'\nimport B from '../B.vue'\nvi.mock('../c')\n",
+    'src/__tests__/B.test.ts': "import B from '../B.vue'\nvi.mock('../B.vue')\n",
+  });
+  try {
+    assert.deepEqual(tt.mapImpls(join(root, 'src/__tests__/a.test.ts'), { root }), [join(root, 'src/a.ts'), join(root, 'src/B.vue')]);
+    assert.deepEqual(tt.mapImpls(join(root, 'src/__tests__/B.test.ts'), { root }), [join(root, 'src/B.vue')]);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -1618,8 +1642,12 @@ test('discovery: mapImpls drops targets whose real path leaves the root', () => 
   symlinkSync(join(outside, 'target.ts'), join(root, 'src', 'linked.ts'));
   const up = relative(join(root, 'src'), join(outside, 'target'));
   writeFileSync(join(root, 'src', 'Spec.test.ts'), `import { l } from './linked'\nimport { t } from '${up}'\nimport { a } from './a'\n`);
+  writeFileSync(join(outside, 'b.ts'), 'export const b = 1\n');
+  writeFileSync(join(outside, 'b.test.ts'), "import { a } from '../a'\n");
+  symlinkSync(outside, join(root, 'src', 'ext'));
   try {
     assert.deepEqual(tt.mapImpls(join(root, 'src', 'Spec.test.ts'), { root }), [join(root, 'src', 'a.ts')]);
+    assert.deepEqual(tt.mapImpls(join(root, 'src', 'ext', 'b.test.ts'), { root }), [join(root, 'src', 'a.ts')]);
   } finally { rmSync(root, { recursive: true, force: true }); rmSync(outside, { recursive: true, force: true }); }
 });
 
