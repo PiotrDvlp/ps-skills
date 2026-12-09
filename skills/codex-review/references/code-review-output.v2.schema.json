@@ -1,0 +1,151 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "codex-review code mode output v2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["protocol_version", "verdict", "scenarios", "candidates", "gaps", "checked", "prior_findings"],
+  "properties": {
+    "protocol_version": {
+      "type": "string",
+      "enum": ["codex-review-code/v2"]
+    },
+    "verdict": {
+      "type": "string",
+      "enum": ["PASS", "NEEDS-WORK", "BLOCKER"]
+    },
+    "scenarios": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "entry_point", "events", "expected", "expected_source", "status", "evidence"],
+        "properties": {
+          "id": { "type": "string" },
+          "entry_point": { "type": "string" },
+          "events": { "type": "string" },
+          "expected": { "type": "string" },
+          "expected_source": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "ref"],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": ["intent", "contract", "base", "inferred-from-patch"]
+              },
+              "ref": { "type": ["string", "null"] }
+            }
+          },
+          "status": {
+            "type": "string",
+            "enum": ["holds", "violated", "open"]
+          },
+          "evidence": {
+            "type": "array",
+            "items": { "type": "string" }
+          }
+        }
+      }
+    },
+    "candidates": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id", "scenario_ids", "severity", "title", "path", "side", "line", "trigger", "expected",
+          "expected_source", "actual", "impact", "verification", "status", "missing_evidence"
+        ],
+        "properties": {
+          "id": { "type": "string" },
+          "scenario_ids": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "severity": {
+            "type": "string",
+            "enum": ["BLOCKER", "WARNING", "SUGGESTION"]
+          },
+          "title": { "type": "string" },
+          "path": { "type": "string" },
+          "side": {
+            "type": "string",
+            "enum": ["old", "new"]
+          },
+          "line": { "type": "integer" },
+          "trigger": { "type": "string" },
+          "expected": { "type": "string" },
+          "expected_source": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "ref"],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": ["intent", "contract", "base", "inferred-from-patch"]
+              },
+              "ref": { "type": ["string", "null"] }
+            }
+          },
+          "actual": { "type": "string" },
+          "impact": { "type": "string" },
+          "verification": {
+            "type": "string",
+            "enum": ["static-trace", "measured-context", "none"]
+          },
+          "status": {
+            "type": "string",
+            "enum": ["confirmed", "unverified", "refuted"]
+          },
+          "missing_evidence": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "gaps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "scenario_id", "candidate_id", "missing_premise", "impact", "next_check", "material", "owner"],
+        "properties": {
+          "id": { "type": "string" },
+          "scenario_id": { "type": ["string", "null"] },
+          "candidate_id": { "type": ["string", "null"] },
+          "missing_premise": { "type": "string" },
+          "impact": { "type": "string" },
+          "next_check": { "type": "string" },
+          "material": { "type": "boolean" },
+          "owner": { "type": "string" }
+        }
+      }
+    },
+    "checked": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "verified"],
+        "properties": {
+          "path": { "type": "string" },
+          "verified": { "type": "string" }
+        }
+      }
+    },
+    "prior_findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["prior_id", "status", "evidence"],
+        "properties": {
+          "prior_id": { "type": "string" },
+          "status": {
+            "type": "string",
+            "enum": ["resolved", "persists", "unverified"]
+          },
+          "evidence": { "type": "string" }
+        }
+      }
+    }
+  }
+}

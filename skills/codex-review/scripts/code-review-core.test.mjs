@@ -12,6 +12,7 @@ import {
   validateModel, resolveModelFromOutput, ReviewError, PROTOCOL_VERSION,
   ALLOWED_MODELS, DEFAULT_MODEL,
   findUncheckedPaths, findForeignChecked, readRunDepth,
+  PROTOCOLS, validateSemanticsV2, deriveFinalVerdictV2, findUnanchoredCandidates,
 } from './code-review-core.mjs';
 import { makeRepo, write, commitAll } from './test-helpers.mjs';
 import { ALLOWED_MODELS as SV_ALLOWED_MODELS, DEFAULT_MODEL as SV_DEFAULT_MODEL } from '../../second-view/scripts/codex-args.mjs';
@@ -830,4 +831,123 @@ test('depth/ an unreadable rollout gives null instead of failing the run', () =>
   mkdirSync(join(root, '2026', '11', '09', `rollout-x-${id}.jsonl`), { recursive: true });
   assert.equal(readRunDepth('', `session id: ${id}\n`, root), null);
   rmSync(root, { recursive: true, force: true });
+});
+
+// ---------------------------------------------------------------- v2/
+
+const SCHEMA_V2 = JSON.parse(readFileSync(new URL('../references/code-review-output.v2.schema.json', import.meta.url), 'utf8'));
+
+const scenario = (over = {}) => ({
+  id: 'S1', entry_point: 'a.js:main', events: 'start, call f', expected: 'returns 1',
+  expected_source: { kind: 'intent', ref: null }, status: 'holds', evidence: ['a.js:1'], ...over,
+});
+const candidate = (over = {}) => ({
+  id: 'C1', scenario_ids: [], severity: 'WARNING', title: 't', path: 'a.js', side: 'new', line: 1,
+  trigger: 'call f', expected: 'returns 1', expected_source: { kind: 'intent', ref: null },
+  actual: 'returns 2', impact: 'wrong total', verification: 'static-trace', status: 'confirmed',
+  missing_evidence: null, ...over,
+});
+const gap = (over = {}) => ({
+  id: 'G1', scenario_id: null, candidate_id: null, missing_premise: 'retry after commit', impact: 'double write',
+  next_check: 'run the retry test', material: false, owner: 'unassigned', ...over,
+});
+const v2Result = (over = {}) => ({
+  protocol_version: PROTOCOLS.v2, verdict: 'PASS', scenarios: [], candidates: [], gaps: [], checked: [],
+  prior_findings: [], ...over,
+});
+
+test('v2/ verdict counts only confirmed candidates', () => {
+  const result = v2Result({
+    candidates: [candidate({ status: 'unverified', missing_evidence: 'config unknown' })],
+    gaps: [gap({ candidate_id: 'C1' })],
+  });
+  assert.equal(validateSemanticsV2(result), result);
+});
+
+test('v2/ verdict mismatch with confirmed severities is rejected', () => {
+  const result = v2Result({ verdict: 'NEEDS-WORK', candidates: [candidate({ severity: 'BLOCKER' })] });
+  assert.throws(() => validateSemanticsV2(result), (e) => e.code === 'verdict_mismatch');
+});
+
+test('v2/ unverified candidate without missing_evidence is rejected', () => {
+  const result = v2Result({
+    candidates: [candidate({ status: 'unverified', missing_evidence: null })],
+    gaps: [gap({ candidate_id: 'C1' })],
+  });
+  assert.throws(() => validateSemanticsV2(result), (e) => e instanceof ReviewError && e.code === 'missing_evidence');
+});
+
+test('v2/ unknown scenario reference is rejected', () => {
+  const result = v2Result({ verdict: 'NEEDS-WORK', candidates: [candidate({ scenario_ids: ['S9'] })] });
+  assert.throws(() => validateSemanticsV2(result),
+    (e) => e instanceof ReviewError && e.code === 'bad_reference' && /S9/.test(e.message));
+});
+
+test('v2/ open scenario without a gap is rejected', () => {
+  const result = v2Result({ scenarios: [scenario({ status: 'open' })], gaps: [gap({ scenario_id: null })] });
+  assert.throws(() => validateSemanticsV2(result),
+    (e) => e instanceof ReviewError && e.code === 'ungapped' && /S1/.test(e.message));
+});
+
+test('v2/ unverified candidate without a gap is rejected', () => {
+  const result = v2Result({ candidates: [candidate({ status: 'unverified', missing_evidence: 'config unknown' })] });
+  assert.throws(() => validateSemanticsV2(result),
+    (e) => e instanceof ReviewError && e.code === 'ungapped' && /C1/.test(e.message));
+});
+
+test('v2/ more than 10 confirmed plus unverified is rejected', () => {
+  const live = Array.from({ length: 11 }, (_, i) => candidate({ id: `C${i + 1}`, severity: 'SUGGESTION' }));
+  const refuted = Array.from({ length: 3 }, (_, i) =>
+    candidate({ id: `R${i + 1}`, status: 'refuted', missing_evidence: 'guarded' }));
+  assert.throws(() => validateSemanticsV2(v2Result({ candidates: [...live, ...refuted] })),
+    (e) => e.code === 'too_many_issues');
+  assert.doesNotThrow(() => validateSemanticsV2(v2Result({ candidates: [...live.slice(1), ...refuted] })));
+});
+
+test('v2/ material gap caps PASS', () => {
+  const result = v2Result({ gaps: [gap({ id: 'G2', material: true })] });
+  const { finalVerdict, capReasons } = deriveFinalVerdictV2(result);
+  assert.equal(finalVerdict, 'NEEDS-WORK');
+  assert.deepEqual(capReasons, ['gap G2 (retry after commit) is open']);
+  assert.deepEqual(deriveFinalVerdictV2(v2Result({ gaps: [gap({ material: false })] })),
+    { finalVerdict: 'PASS', capReasons: [] });
+});
+
+test('v2/ unverified BLOCKER caps PASS', () => {
+  const result = v2Result({
+    candidates: [candidate({ id: 'C7', severity: 'BLOCKER', status: 'unverified', missing_evidence: 'x' })],
+    gaps: [gap({ candidate_id: 'C7' })],
+  });
+  validateSemanticsV2(result);
+  const { finalVerdict, capReasons } = deriveFinalVerdictV2(result, { uncheckedPaths: ['b.js'] });
+  assert.equal(finalVerdict, 'NEEDS-WORK');
+  assert.deepEqual(capReasons, ['unchecked paths: b.js', 'unverified BLOCKER C7']);
+});
+
+test('v2/ schema accepts null and boolean and rejects a wrong type', () => {
+  const ok = v2Result({ gaps: [gap({ scenario_id: null, material: true })] });
+  assert.equal(validateAgainstSchema(ok, SCHEMA_V2), ok);
+  const named = v2Result({ gaps: [gap({ scenario_id: 'S1' })] });
+  assert.equal(validateAgainstSchema(named, SCHEMA_V2), named);
+  assert.throws(() => validateAgainstSchema(v2Result({ gaps: [gap({ material: 'yes' })] }), SCHEMA_V2),
+    (e) => e.code === 'schema_violation' && /material/.test(e.message));
+  assert.throws(() => validateAgainstSchema(v2Result({ gaps: [gap({ scenario_id: 3 })] }), SCHEMA_V2),
+    (e) => e.code === 'schema_violation' && /scenario_id/.test(e.message));
+});
+
+test('v2/ candidate off the patch is unanchored', () => {
+  const patch = ['diff --git a/a.js b/a.js', '--- a/a.js', '+++ b/a.js', '@@ -1 +1 @@', '-old', '+new', ''].join('\n');
+  const result = v2Result({ candidates: [candidate({ line: 1 }), candidate({ id: 'C2', line: 9 })] });
+  assert.deepEqual(findUnanchoredCandidates(result, parsePatch(patch).citations), [1]);
+});
+
+// ---------------------------------------------------------------- previous/
+
+test('previous/ missing prior_findings entry is rejected', () => {
+  const previous = { protocol: 'v2', result: v2Result({ verdict: 'NEEDS-WORK', candidates: [candidate()] }) };
+  assert.throws(() => validateSemanticsV2(v2Result(), { previous }),
+    (e) => e instanceof ReviewError && e.code === 'prior_findings_mismatch' && /C1/.test(e.message));
+  const repaired = v2Result({ prior_findings: [{ prior_id: 'C1', status: 'resolved', evidence: 'a.js:1' }] });
+  assert.equal(validateSemanticsV2(repaired, { previous }), repaired);
+  assert.throws(() => validateSemanticsV2(repaired), (e) => e.code === 'prior_findings_mismatch');
 });

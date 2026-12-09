@@ -12,6 +12,8 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join, basename } from 'node:path';
 
 export const PROTOCOL_VERSION = 'codex-review-code/v1';
+export const PROTOCOLS = { v1: PROTOCOL_VERSION, v2: 'codex-review-code/v2' };
+export const DEFAULT_PROTOCOL = 'v2';
 export const MAX_ISSUES = 10;
 export const ALLOWED_MODELS = ['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-sol', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6.1-terra', 'gpt-6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna'];
 export const DEFAULT_MODEL = 'gpt-6.2-astra';
@@ -376,6 +378,10 @@ export function parsePatch(patch) {
 
 /** Minimal strict-mode JSON Schema check — enough for our own closed schema. */
 export function validateAgainstSchema(value, schema, path = '$') {
+  if (Array.isArray(schema.type)) {
+    if (value === null && schema.type.includes('null')) return value;
+    return validateAgainstSchema(value, { ...schema, type: schema.type.find((x) => x !== 'null') }, path);
+  }
   const t = schema.type;
   if (t === 'object') {
     if (value === null || typeof value !== 'object' || Array.isArray(value)) {
@@ -407,6 +413,9 @@ export function validateAgainstSchema(value, schema, path = '$') {
   if (t === 'integer' && !Number.isInteger(value)) {
     throw new ReviewError('schema_violation', `${path}: expected integer`);
   }
+  if (t === 'boolean' && typeof value !== 'boolean') {
+    throw new ReviewError('schema_violation', `${path}: expected boolean`);
+  }
   if (schema.enum && !schema.enum.includes(value)) {
     throw new ReviewError('schema_violation', `${path}: ${JSON.stringify(value)} not in ${JSON.stringify(schema.enum)}`);
   }
@@ -437,6 +446,93 @@ export function findUnanchoredIssues(result, citations) {
     citations.get(`${issue.path}\0${issue.side}`)?.has(issue.line) ? [] : [n]);
 }
 
+const LIVE_STATUSES = new Set(['confirmed', 'unverified']);
+
+const uniqueIds = (items, kind) => {
+  const ids = new Set();
+  for (const { id } of items) {
+    if (ids.has(id)) throw new ReviewError('duplicate_id', `duplicate ${kind} id ${id}`);
+    ids.add(id);
+  }
+  return ids;
+};
+
+function checkPriorFindings(result, previous) {
+  const expected = new Set((previous?.result?.candidates ?? [])
+    .filter((c) => LIVE_STATUSES.has(c.status)).map((c) => c.id));
+  const seen = new Set();
+  for (const { prior_id: id } of result.prior_findings) {
+    if (!expected.has(id) || seen.has(id)) {
+      throw new ReviewError('prior_findings_mismatch', `prior_findings entry ${id} is unexpected or repeated`);
+    }
+    seen.add(id);
+  }
+  const missing = [...expected].filter((id) => !seen.has(id));
+  if (missing.length) {
+    throw new ReviewError('prior_findings_mismatch', `no prior_findings entry for ${missing.join(', ')}`);
+  }
+}
+
+/** Checks v2 ids, references, statuses, gap coverage, cap and verdict; with `previous`, one prior_findings entry per prior confirmed/unverified candidate. Throws ReviewError. */
+export function validateSemanticsV2(result, { previous = null } = {}) {
+  if (result.protocol_version !== PROTOCOLS.v2) {
+    throw new ReviewError('protocol_mismatch',
+      `protocol_version ${result.protocol_version} != ${PROTOCOLS.v2}`);
+  }
+  const scenarioIds = uniqueIds(result.scenarios, 'scenario');
+  const candidateIds = uniqueIds(result.candidates, 'candidate');
+  uniqueIds(result.gaps, 'gap');
+
+  for (const c of result.candidates) {
+    for (const s of c.scenario_ids) {
+      if (!scenarioIds.has(s)) throw new ReviewError('bad_reference', `candidate ${c.id} names unknown scenario ${s}`);
+    }
+  }
+  for (const g of result.gaps) {
+    if (g.scenario_id !== null && !scenarioIds.has(g.scenario_id)) {
+      throw new ReviewError('bad_reference', `gap ${g.id} names unknown scenario ${g.scenario_id}`);
+    }
+    if (g.candidate_id !== null && !candidateIds.has(g.candidate_id)) {
+      throw new ReviewError('bad_reference', `gap ${g.id} names unknown candidate ${g.candidate_id}`);
+    }
+  }
+
+  const live = result.candidates.filter((c) => LIVE_STATUSES.has(c.status));
+  if (live.length > MAX_ISSUES) {
+    throw new ReviewError('too_many_issues',
+      `${live.length} confirmed plus unverified candidates exceeds cap of ${MAX_ISSUES}`);
+  }
+  for (const c of result.candidates) {
+    if (c.status === 'unverified' && !c.missing_evidence?.trim()) {
+      throw new ReviewError('missing_evidence', `unverified candidate ${c.id} has no missing_evidence`);
+    }
+  }
+
+  const gappedScenarios = new Set(result.gaps.map((g) => g.scenario_id));
+  const gappedCandidates = new Set(result.gaps.map((g) => g.candidate_id));
+  const ungapped = [
+    ...result.scenarios.filter((s) => s.status === 'open' && !gappedScenarios.has(s.id)).map((s) => `scenario ${s.id}`),
+    ...result.candidates.filter((c) => c.status === 'unverified' && !gappedCandidates.has(c.id)).map((c) => `candidate ${c.id}`),
+  ];
+  if (ungapped.length) throw new ReviewError('ungapped', `no gap names ${ungapped.join(', ')}`);
+
+  const confirmed = (s) => result.candidates.some((c) => c.status === 'confirmed' && c.severity === s);
+  const expected = confirmed('BLOCKER') ? 'BLOCKER' : confirmed('WARNING') ? 'NEEDS-WORK' : 'PASS';
+  if (result.verdict !== expected) {
+    throw new ReviewError('verdict_mismatch',
+      `verdict ${result.verdict} contradicts confirmed severities (expected ${expected})`);
+  }
+
+  checkPriorFindings(result, previous);
+  return result;
+}
+
+/** 0-based indexes of v2 candidates whose anchor is not an added or deleted patch line. */
+export function findUnanchoredCandidates(result, citations) {
+  return result.candidates.flatMap((c, n) =>
+    citations.get(`${c.path}\0${c.side}`)?.has(c.line) ? [] : [n]);
+}
+
 const canonicalPath = (path, renames) => {
   const p = path.replace(/^[ab]\//, '');
   return renames.get(p) ?? p;
@@ -465,6 +561,19 @@ export function findForeignChecked(result, citations, renames = new Map()) {
 export function deriveFinalVerdict(reviewerVerdict, unreviewablePaths, uncheckedPaths = []) {
   if ((unreviewablePaths.length || uncheckedPaths.length) && reviewerVerdict === 'PASS') return 'NEEDS-WORK';
   return reviewerVerdict;
+}
+
+/** PASS capped to NEEDS-WORK by unreviewable/unchecked paths, a material gap, or an unverified BLOCKER; capReasons names each rule that fired. */
+export function deriveFinalVerdictV2(result, { unreviewablePaths = [], uncheckedPaths = [] } = {}) {
+  if (result.verdict !== 'PASS') return { finalVerdict: result.verdict, capReasons: [] };
+  const capReasons = [
+    ...(unreviewablePaths.length ? [`unreviewable paths: ${unreviewablePaths.join(', ')}`] : []),
+    ...(uncheckedPaths.length ? [`unchecked paths: ${uncheckedPaths.join(', ')}`] : []),
+    ...result.gaps.filter((g) => g.material).map((g) => `gap ${g.id} (${g.missing_premise}) is open`),
+    ...result.candidates.filter((c) => c.status === 'unverified' && c.severity === 'BLOCKER')
+      .map((c) => `unverified BLOCKER ${c.id}`),
+  ];
+  return { finalVerdict: capReasons.length ? 'NEEDS-WORK' : 'PASS', capReasons };
 }
 
 function findRollout(dir, id) {
