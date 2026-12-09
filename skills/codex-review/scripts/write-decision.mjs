@@ -32,7 +32,6 @@ export function decideWrite({ result, routing, baseDir, slug, existing = [], con
     };
   }
 
-  // Never overwrite: two reviews on the same target on the same day are two runs.
   // An orphan record (a crash between the record and the note) also takes its slug.
   let stem = slug;
   let n = 2;

@@ -943,17 +943,31 @@ test('record/ failed log write removes note and record', () => {
   rmSync(v, { recursive: true, force: true });
 });
 
+const BLOCK_TEMP = `data:text/javascript,${encodeURIComponent(
+  "import { mkdirSync } from 'node:fs'; mkdirSync(`${process.env.CXR_BLOCK_PATH}.tmp-${process.pid}`);",
+)}`;
+
+function blockTempOf(finalPath) {
+  return { nodeArgs: ['--import', BLOCK_TEMP], env: { ...process.env, CXR_BLOCK_PATH: finalPath } };
+}
+
+test('record/ failed record write leaves no note', () => {
+  for (const extra of [['--no-log'], []]) {
+    const v = fakeVault();
+    const label = extra.join(' ') || 'log path';
+    const res = spawnWriter(v, writeOkResult(v), extra, blockTempOf(join(v, REVIEWS, 'note.record.json')));
+    assert.equal(res.status, 1, `${label}: ${res.stderr}`);
+    assert.match(res.stderr, /^\[abort\] cannot write record: EISDIR$/m, label);
+    assert.equal(existsSync(join(v, REVIEWS, 'note.md')), false, `${label}: no note without its record`);
+    rmSync(v, { recursive: true, force: true });
+  }
+});
+
 test('record/ failed note write removes the record', () => {
-  const blockNoteTemp = `data:text/javascript,${encodeURIComponent(
-    "import { mkdirSync } from 'node:fs'; mkdirSync(`${process.env.CXR_NOTE_PATH}.tmp-${process.pid}`);",
-  )}`;
   for (const extra of [['--no-log'], []]) {
     const v = fakeVault();
     const logBefore = readFileSync(join(v, 'log.md'));
-    const res = spawnWriter(v, writeOkResult(v), extra, {
-      nodeArgs: ['--import', blockNoteTemp],
-      env: { ...process.env, CXR_NOTE_PATH: join(v, REVIEWS, 'note.md') },
-    });
+    const res = spawnWriter(v, writeOkResult(v), extra, blockTempOf(join(v, REVIEWS, 'note.md')));
     const label = extra.join(' ') || 'log path';
     assert.equal(res.status, 1, `${label}: ${res.stderr}`);
     assert.match(res.stderr, /^\[abort\] cannot write note, record removed: EISDIR$/m, label);

@@ -145,7 +145,7 @@ if (!args.dryRun) mkdirSync(absBase, { recursive: true });
 
 function removeQuietly(paths) {
   for (const p of paths) {
-    try { unlinkSync(p); } catch { /* best effort */ }
+    try { unlinkSync(p); } catch {}
   }
 }
 
@@ -170,8 +170,13 @@ function writeRecordAndNote() {
   try {
     writeViaTemp(notePath, yaml + result.body);
   } catch (err) {
-    removeQuietly([recordPath]);
-    throw new CleanAbort(`[abort] cannot write note, record removed: ${err.code || err.message}`, 'note write failed, record removed');
+    const code = err.code || err.message;
+    try {
+      unlinkSync(recordPath);
+    } catch {
+      throw new CleanAbort(`[abort] cannot write note, record left at ${recordPath}: ${code}`, 'note write failed, record left');
+    }
+    throw new CleanAbort(`[abort] cannot write note, record removed: ${code}`, 'note write failed, record removed');
   }
 }
 
