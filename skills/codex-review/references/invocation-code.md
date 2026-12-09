@@ -132,12 +132,13 @@ All abort with a distinct code, write nothing, and never retry:
 
 `empty_patch`, `too_large`, `octopus_merge`, `git_failed`, `bundle_tampered`,
 `model_not_allowed`, `model_fallback`, `model_unresolved`, `model_mismatch`,
-`drift_before_run`, `drift_during_run`, `codex_failed`, `empty_output`,
+`drift_before_run`, `drift_during_run`, `codex_failed`, `timeout`, `empty_output`,
 `invalid_json`, `schema_violation`, `protocol_mismatch`, `too_many_issues`,
 `verdict_mismatch`.
 
-`codex_failed` (for example "Selected model is at capacity") keeps the bundle and
-prints `retained for a retry`: rerun `run --bundle <same dir>`, with `--model` to
+`codex_failed` (for example "Selected model is at capacity") and `timeout` (Codex
+ran past 900 s and was killed; env `CXR_RUN_TIMEOUT_MS` overrides) keep the bundle and
+print `retained for a retry`: rerun `run --bundle <same dir>`, with `--model` to
 switch models. Every other code deletes the bundle, so the next attempt starts
 with `prepare`.
 

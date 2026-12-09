@@ -23,7 +23,7 @@ import {
   resolveTarget, buildPatch, countUntracked, stateDigest, parsePatch,
   validateAgainstSchema, validateSemantics, findUnanchoredIssues, findUncheckedPaths, findForeignChecked, deriveFinalVerdict, readRunDepth,
   assemblePrompt, renderBody, validateModel, resolveModelFromOutput, DEFAULT_MODEL,
-  sha256, git, ReviewError, PROTOCOL_VERSION, SOFT_WARN_BYTES, HARD_REFUSE_BYTES,
+  sha256, git, ReviewError, PROTOCOL_VERSION, SOFT_WARN_BYTES, HARD_REFUSE_BYTES, CODEX_TIMEOUT_MS,
 } from './code-review-core.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -31,7 +31,7 @@ const SCHEMA_PATH = join(HERE, '..', 'references', 'code-review-output.schema.js
 const RUBRIC_PATH = join(HERE, '..', 'references', 'rubric-code.md');
 const BUNDLE_PREFIX = 'cxr-bundle-';
 const BUNDLE_TTL_MS = 24 * 60 * 60 * 1000;
-const RETRYABLE_CODES = new Set(['codex_failed']);
+const RETRYABLE_CODES = new Set(['codex_failed', 'timeout']);
 
 const die = (code, msg) => { console.error(`[${code}] ${msg}`); process.exit(1); };
 
@@ -234,9 +234,17 @@ async function cmdRun(args) {
     child.stderr.on('data', (d) => { stderr += d; });
     let exit;
     try {
+      const timeoutMs = Number(process.env.CXR_RUN_TIMEOUT_MS) || CODEX_TIMEOUT_MS;
       exit = await new Promise((res, rej) => {
-        child.on('error', (e) => rej(new ReviewError('codex_spawn_failed', `cannot start codex: ${e.message}`)));
-        child.on('close', res);
+        const timer = setTimeout(() => {
+          child.kill('SIGKILL');
+          rej(new ReviewError('timeout', `codex did not finish within ${timeoutMs} ms`));
+        }, timeoutMs);
+        child.on('error', (e) => {
+          clearTimeout(timer);
+          rej(new ReviewError('codex_spawn_failed', `cannot start codex: ${e.message}`));
+        });
+        child.on('close', (code) => { clearTimeout(timer); res(code); });
       });
     } finally {
       closeSync(fd);

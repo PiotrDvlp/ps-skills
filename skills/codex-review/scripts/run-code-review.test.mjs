@@ -360,6 +360,23 @@ test('lifecycle/ a failed codex exit keeps the bundle so the same bundle can be 
   busy.cleanup(); ok.cleanup(); r.cleanup();
 });
 
+test('timeout/ run ends a Codex child that never exits', () => {
+  const r = dirtyRepo();
+  const prep = JSON.parse(runner('prepare', ['--uncommitted', '--repo', r.dir]).stdout);
+  const fake = makeFakeCodex({ json: goodResult(), mutate: 'sleep 20' });
+  const res = spawnSync('node', [RUNNER, 'run', '--bundle', prep.bundle], {
+    encoding: 'utf8',
+    env: { ...process.env, PATH: `${fake.dir}:${process.env.PATH}`, CXR_RUN_TIMEOUT_MS: '500' },
+    timeout: 10_000,
+  });
+  assert.equal(res.error?.code, undefined, 'the runner must end itself, not be stopped by the test guard');
+  assert.notEqual(res.status, 0);
+  assert.match(res.stderr, /\[timeout\]/);
+  assert.equal(existsSync(prep.bundle), true, 'a timed-out run keeps the bundle');
+  rmSync(prep.bundle, { recursive: true, force: true });
+  fake.cleanup(); r.cleanup();
+});
+
 test('lifecycle/ prepare sweeps an abandoned bundle older than the TTL', () => {
   const stale = mkdtempSync(join(tmpdir(), 'cxr-bundle-'));
   writeFileSync(join(stale, 'manifest.json'), JSON.stringify({

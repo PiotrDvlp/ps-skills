@@ -18,6 +18,9 @@ export const DEFAULT_MODEL = 'gpt-6.2-astra';
 export const SOFT_WARN_BYTES = 50 * 1024;
 export const HARD_REFUSE_BYTES = 500 * 1024;
 
+/** Hard deadline for one Codex child in code mode; env CXR_RUN_TIMEOUT_MS overrides. */
+export const CODEX_TIMEOUT_MS = 900_000;
+
 export class ReviewError extends Error {
   constructor(code, message) {
     super(message);
