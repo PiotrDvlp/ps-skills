@@ -877,6 +877,26 @@ test('v2/ unverified candidate without missing_evidence is rejected', () => {
   assert.throws(() => validateSemanticsV2(result), (e) => e instanceof ReviewError && e.code === 'missing_evidence');
 });
 
+test('v2/ refuted candidate without a reason is rejected', () => {
+  for (const missing_evidence of [null, '  ']) {
+    const result = v2Result({ candidates: [candidate({ status: 'refuted', missing_evidence })] });
+    assert.throws(() => validateSemanticsV2(result),
+      (e) => e instanceof ReviewError && e.code === 'missing_evidence' && /C1/.test(e.message));
+  }
+});
+
+test('v2/ duplicate candidate id is rejected', () => {
+  const result = v2Result({ verdict: 'NEEDS-WORK', candidates: [candidate(), candidate()] });
+  assert.throws(() => validateSemanticsV2(result),
+    (e) => e instanceof ReviewError && e.code === 'duplicate_id' && /C1/.test(e.message));
+});
+
+test('v2/ gap with unknown candidate_id is rejected', () => {
+  const result = v2Result({ gaps: [gap({ candidate_id: 'C9' })] });
+  assert.throws(() => validateSemanticsV2(result),
+    (e) => e instanceof ReviewError && e.code === 'bad_reference' && /C9/.test(e.message));
+});
+
 test('v2/ unknown scenario reference is rejected', () => {
   const result = v2Result({ verdict: 'NEEDS-WORK', candidates: [candidate({ scenario_ids: ['S9'] })] });
   assert.throws(() => validateSemanticsV2(result),
@@ -950,4 +970,11 @@ test('previous/ missing prior_findings entry is rejected', () => {
   const repaired = v2Result({ prior_findings: [{ prior_id: 'C1', status: 'resolved', evidence: 'a.js:1' }] });
   assert.equal(validateSemanticsV2(repaired, { previous }), repaired);
   assert.throws(() => validateSemanticsV2(repaired), (e) => e.code === 'prior_findings_mismatch');
+});
+
+test('previous/ repeated prior_id is rejected', () => {
+  const previous = { protocol: 'v2', result: v2Result({ verdict: 'NEEDS-WORK', candidates: [candidate()] }) };
+  const entry = { prior_id: 'C1', status: 'resolved', evidence: 'a.js:1' };
+  assert.throws(() => validateSemanticsV2(v2Result({ prior_findings: [entry, entry] }), { previous }),
+    (e) => e instanceof ReviewError && e.code === 'prior_findings_mismatch' && /C1/.test(e.message));
 });

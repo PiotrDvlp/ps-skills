@@ -503,8 +503,8 @@ export function validateSemanticsV2(result, { previous = null } = {}) {
       `${live.length} confirmed plus unverified candidates exceeds cap of ${MAX_ISSUES}`);
   }
   for (const c of result.candidates) {
-    if (c.status === 'unverified' && !c.missing_evidence?.trim()) {
-      throw new ReviewError('missing_evidence', `unverified candidate ${c.id} has no missing_evidence`);
+    if (c.status !== 'confirmed' && !c.missing_evidence?.trim()) {
+      throw new ReviewError('missing_evidence', `${c.status} candidate ${c.id} has no missing_evidence`);
     }
   }
 
