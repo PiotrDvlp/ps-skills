@@ -372,7 +372,9 @@ test('timeout/ run ends a Codex child that never exits', () => {
   assert.equal(res.error?.code, undefined, 'the runner must end itself, not be stopped by the test guard');
   assert.notEqual(res.status, 0);
   assert.match(res.stderr, /\[timeout\]/);
+  assert.match(res.stderr, /retained for a retry/);
   assert.equal(existsSync(prep.bundle), true, 'a timed-out run keeps the bundle');
+  assert.equal(existsSync(join(prep.bundle, 'codex.stderr.log')), true, 'the bundle keeps Codex diagnostics');
   rmSync(prep.bundle, { recursive: true, force: true });
   fake.cleanup(); r.cleanup();
 });

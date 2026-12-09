@@ -232,13 +232,18 @@ async function cmdRun(args) {
     let stdout = '', stderr = '';
     child.stdout.on('data', (d) => { stdout += d; });
     child.stderr.on('data', (d) => { stderr += d; });
+    const saveLogs = () => {
+      writeFileSync(join(bundle, 'codex.stdout.log'), stdout);
+      writeFileSync(join(bundle, 'codex.stderr.log'), stderr);
+    };
     let exit;
     try {
       const timeoutMs = Number(process.env.CXR_RUN_TIMEOUT_MS) || CODEX_TIMEOUT_MS;
       exit = await new Promise((res, rej) => {
         const timer = setTimeout(() => {
           child.kill('SIGKILL');
-          rej(new ReviewError('timeout', `codex did not finish within ${timeoutMs} ms`));
+          saveLogs();
+          rej(new ReviewError('timeout', `codex did not finish within ${timeoutMs} ms\n${stderr.slice(-4000)}`));
         }, timeoutMs);
         child.on('error', (e) => {
           clearTimeout(timer);
@@ -249,8 +254,7 @@ async function cmdRun(args) {
     } finally {
       closeSync(fd);
     }
-    writeFileSync(join(bundle, 'codex.stdout.log'), stdout);
-    writeFileSync(join(bundle, 'codex.stderr.log'), stderr);
+    saveLogs();
 
     if (exit !== 0) throw new ReviewError('codex_failed', `codex exited ${exit}\n${stderr.slice(-4000)}`);
 
