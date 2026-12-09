@@ -250,6 +250,11 @@ print `retained for a retry`: rerun `run --bundle <same dir>`, with `--model` to
 switch models. Every other code deletes the bundle, so the next attempt starts
 with `prepare`.
 
+SIGINT, SIGTERM or SIGHUP to `run`, and any other exit of `run` while Codex is
+still running, also kill the Codex process group. Codex runs in its own process
+group, so a SIGKILL to `run` or to its group cannot reach it and leaves Codex
+running.
+
 ## Unanchored findings
 
 A finding whose `path:line` is not an added or deleted line of the patch (a

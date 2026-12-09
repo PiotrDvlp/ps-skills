@@ -797,24 +797,55 @@ test('timeout/ run also ends the tool subprocesses Codex started', async () => {
   fake.cleanup(); r.cleanup();
 });
 
-test('signal/ SIGTERM to run ends Codex and its tool subprocesses', async () => {
-  const r = dirtyRepo();
-  const prep = JSON.parse(runner('prepare', ['--uncommitted', '--protocol', 'v1', '--repo', r.dir]).stdout);
-  const { fake, pidFile } = codexWithTool();
-  const child = spawn('node', [RUNNER, 'run', '--bundle', prep.bundle], {
-    env: { ...process.env, PATH: `${fake.dir}:${process.env.PATH}` }, stdio: 'ignore',
-  });
+async function waitForPid(pidFile) {
   for (let i = 0; i < 100 && !(existsSync(pidFile) && readFileSync(pidFile, 'utf8').trim()); i++) {
     await new Promise((res) => setTimeout(res, 50));
   }
-  const pid = Number(readFileSync(pidFile, 'utf8'));
+  return Number(readFileSync(pidFile, 'utf8'));
+}
+
+for (const signal of ['SIGTERM', 'SIGHUP']) {
+  test(`signal/ ${signal} to run ends Codex and its tool subprocesses`, async () => {
+    const r = dirtyRepo();
+    const prep = JSON.parse(runner('prepare', ['--uncommitted', '--protocol', 'v1', '--repo', r.dir]).stdout);
+    const { fake, pidFile } = codexWithTool();
+    const child = spawn('node', [RUNNER, 'run', '--bundle', prep.bundle], {
+      env: { ...process.env, PATH: `${fake.dir}:${process.env.PATH}` }, stdio: 'ignore',
+    });
+    const pid = await waitForPid(pidFile);
+    const closed = new Promise((res) => child.on('close', res));
+    child.kill(signal);
+    const code = await closed;
+    const ended = await gone(pid);
+    if (!ended) process.kill(pid, 'SIGKILL');
+    assert.equal(code, 130);
+    assert.ok(ended, `tool subprocess ${pid} outlived the runner`);
+    assert.equal(existsSync(prep.bundle), false, 'the signal handler still removes the bundle');
+    fake.cleanup(); r.cleanup();
+  });
+}
+
+test('signal/ any runner exit while Codex runs ends Codex and its tool subprocesses', async () => {
+  const r = dirtyRepo();
+  const prep = JSON.parse(runner('prepare', ['--uncommitted', '--protocol', 'v1', '--repo', r.dir]).stdout);
+  const { fake, pidFile } = codexWithTool();
+  const preload = join(mkdtempSync(join(tmpdir(), 'cxr-preload-')), 'exit-early.mjs');
+  writeFileSync(preload, `import { existsSync, readFileSync } from 'node:fs';
+const f = ${JSON.stringify(pidFile)};
+setInterval(() => { if (existsSync(f) && readFileSync(f, 'utf8').trim()) process.exit(7); }, 20).unref();
+`);
+  const child = spawn('node', ['--import', preload, RUNNER, 'run', '--bundle', prep.bundle], {
+    env: { ...process.env, PATH: `${fake.dir}:${process.env.PATH}` }, stdio: 'ignore',
+  });
   const closed = new Promise((res) => child.on('close', res));
-  child.kill('SIGTERM');
-  assert.equal(await closed, 130);
+  const pid = await waitForPid(pidFile);
+  const code = await closed;
   const ended = await gone(pid);
   if (!ended) process.kill(pid, 'SIGKILL');
-  assert.ok(ended, `tool subprocess ${pid} outlived the runner`);
-  assert.equal(existsSync(prep.bundle), false, 'the signal handler still removes the bundle');
+  assert.equal(code, 7);
+  assert.ok(ended, `tool subprocess ${pid} outlived the runner's exit`);
+  rmSync(prep.bundle, { recursive: true, force: true });
+  rmSync(dirname(preload), { recursive: true, force: true });
   fake.cleanup(); r.cleanup();
 });
 

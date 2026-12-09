@@ -255,6 +255,8 @@ async function cmdRun(args) {
   const onSignal = () => { killCodex(); cleanup(); process.exit(130); };
   process.on('SIGINT', onSignal);
   process.on('SIGTERM', onSignal);
+  process.on('SIGHUP', onSignal);
+  process.on('exit', () => { if (child && child.exitCode === null && child.signalCode === null) killCodex(); });
 
   try {
     const manifest = JSON.parse(readFileSync(join(bundle, 'manifest.json'), 'utf8'));
