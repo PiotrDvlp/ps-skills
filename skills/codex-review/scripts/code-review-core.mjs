@@ -878,7 +878,10 @@ export function checkPrevious(repoRoot, record) {
   if (record.record_version !== RECORD_VERSION) reject(`has unknown record_version ${record.record_version}`);
   if (record.protocol !== 'v2') reject(`has protocol ${record.protocol}, not v2`);
   const lists = ['candidates', 'scenarios', 'gaps'];
-  if (!lists.every((k) => Array.isArray(record.result?.[k]))) reject('has no v2 result');
+  const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+  if (!lists.every((k) => Array.isArray(record.result?.[k]) && record.result[k].every(isObject))) {
+    reject('has no v2 result');
+  }
   if (typeof record.base_sha !== 'string') reject('has no base_sha (root-commit review)');
   if (record.repo_root_commit !== oldestRootCommit(repoRoot)) reject('comes from another repository');
   if (!isAncestorOfHead(repoRoot, record.base_sha)) reject(`base ${record.base_sha} is not an ancestor of HEAD`);

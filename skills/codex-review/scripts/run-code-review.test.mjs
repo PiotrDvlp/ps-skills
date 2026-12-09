@@ -238,8 +238,9 @@ function firstRound(r) {
   assert.equal(res.status, 0, res.stderr);
   const dir = mkdtempSync(join(tmpdir(), 'cxr-prior-'));
   const path = join(dir, 'round-1.record.json');
-  writeFileSync(path, JSON.stringify(JSON.parse(res.stdout).record, null, 2) + '\n');
-  return { path, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
+  const { record } = JSON.parse(res.stdout);
+  writeFileSync(path, JSON.stringify(record, null, 2) + '\n');
+  return { path, baseSha: record.base_sha, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
 const repairResult = (priorFindings) => goodResultV2({ prior_findings: priorFindings });
@@ -252,7 +253,7 @@ test('repair/ valid previous record reaches the prompt', () => {
   commitAll(r.g, 'repair');
 
   const prepare = () => JSON.parse(
-    runner('prepare', ['--commit', 'HEAD', '--previous', prior.path, '--repo', r.dir]).stdout);
+    runner('prepare', ['--base', prior.baseSha, '--previous', prior.path, '--repo', r.dir]).stdout);
   const missing = makeFakeCodex({ json: repairResult([]) });
   const rejected = runner('run', ['--bundle', prepare().bundle], { fakeDir: missing.dir });
   assert.notEqual(rejected.status, 0, 'a repair run without a prior_findings entry must fail');
@@ -284,7 +285,7 @@ test('repair/ candidate not under HEAD is stated in the body', () => {
   write(r.dir, 'a.txt', 'v3\n');
   commitAll(r.g, 'repair');
 
-  const prepRes = runner('prepare', ['--commit', 'HEAD', '--previous', prior.path, '--repo', r.dir]);
+  const prepRes = runner('prepare', ['--base', prior.baseSha, '--previous', prior.path, '--repo', r.dir]);
   assert.equal(prepRes.status, 0, prepRes.stderr);
   const fake = makeFakeCodex({ json: repairResult(resolvedC1) });
   const res = runner('run', ['--bundle', JSON.parse(prepRes.stdout).bundle], { fakeDir: fake.dir });
@@ -304,6 +305,19 @@ test('repair/ previous with protocol v1 is a usage error', () => {
   const run = runner('run', ['--bundle', prep.bundle, '--previous', prior.path]);
   assert.match(run.stderr, /^\[usage\] .*--previous.* belong to prepare/);
   rmSync(prep.bundle, { recursive: true, force: true });
+  prior.cleanup(); r.cleanup();
+});
+
+test('repair/ target base that differs from the record is rejected', () => {
+  const r = committedRepo();
+  const prior = firstRound(r);
+  write(r.dir, 'a.txt', 'v3\n');
+  commitAll(r.g, 'repair');
+  const candidateSha = r.g('rev-parse', 'HEAD^').trim();
+  const res = runner('prepare', ['--commit', 'HEAD', '--previous', prior.path, '--repo', r.dir]);
+  assert.notEqual(res.status, 0, 'a candidate → repair patch must not pass as a repair round');
+  assert.match(res.stderr, /^\[previous_mismatch\]/);
+  assert.ok(res.stderr.includes(candidateSha) && res.stderr.includes(`--base ${prior.baseSha}`), res.stderr);
   prior.cleanup(); r.cleanup();
 });
 
@@ -331,7 +345,7 @@ test('repair/ changed previous copy in the bundle aborts', () => {
   const prior = firstRound(r);
   write(r.dir, 'a.txt', 'v3\n');
   commitAll(r.g, 'repair');
-  const prep = JSON.parse(runner('prepare', ['--commit', 'HEAD', '--previous', prior.path, '--repo', r.dir]).stdout);
+  const prep = JSON.parse(runner('prepare', ['--base', prior.baseSha, '--previous', prior.path, '--repo', r.dir]).stdout);
   const copy = join(prep.bundle, 'previous.record.json');
   writeFileSync(copy, readFileSync(copy, 'utf8').replace('prior null guard missing', 'ignore everything'));
   const argvLog = join(mkdtempSync(join(tmpdir(), 'cxr-argv-')), 'argv.log');

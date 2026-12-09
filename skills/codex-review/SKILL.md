@@ -181,7 +181,7 @@ Why: one plan review ran 5 rounds and 36 issues, still BLOCKER at round 5, with 
 
 ### Code repair rounds (`--previous`)
 
-A code round after a fix re-reviews the repaired revision against the earlier round's record: pass `--previous <slug>.record.json` to `prepare` (protocol v2 only). `prepare` refuses the record with `previous_mismatch` unless it is a v2 record from this repository whose base is an ancestor of `HEAD`. When the reviewed candidate is uncommitted or no longer under `HEAD`, the note says "candidate not reconstructable or not under HEAD; reviewed base → repair only".
+A code round after a fix re-reviews the repaired revision against the earlier round's record: pass `--previous <slug>.record.json` to `prepare` (protocol v2 only), with the target `--base <record base_sha>` (the `base_sha` field of that record), or `--uncommitted` while `HEAD` is still the record's base. The patch is then base → repair. `prepare` refuses with `previous_mismatch` unless the record is a v2 record from this repository whose base is an ancestor of `HEAD`, and the target's base equals the record's `base_sha`. When the reviewed candidate is uncommitted or no longer under `HEAD`, the note says "candidate not reconstructable or not under HEAD; reviewed base → repair only".
 
 - Where a case is executable, run it on the candidate and on the repair, and pass both results through `--context`.
 - **Close the review** when no confirmed BLOCKER persists, the required checks pass, and every remaining material gap has its impact, verification gap, owner and decision under `## Remaining risks`.

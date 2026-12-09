@@ -133,6 +133,12 @@ function cmdPrepare(args) {
       previous = { bytes: recordBytes, record, ...checkPrevious(repoRoot, record) };
     }
     const target = resolveTarget(repoRoot, selector);
+    const shas = targetShas(repoRoot, target);
+    if (previous && shas.base_sha !== previous.record.base_sha) {
+      throw new ReviewError('previous_mismatch',
+        `target base ${shas.base_sha} differs from the record's base ${previous.record.base_sha}; `
+        + `a repair round reviews base → repair: use --base ${previous.record.base_sha}`);
+    }
     const patch = buildPatch(repoRoot, target, scope, { tmpDir: bundle });
     if (!patch.trim()) throw new ReviewError('empty_patch', 'the selected diff is empty; nothing to review');
 
@@ -154,7 +160,7 @@ function cmdPrepare(args) {
       protocol_version: PROTOCOLS[protocol],
       created_at: new Date().toISOString(),
       repo_root: repoRoot,
-      ...targetShas(repoRoot, target),
+      ...shas,
       target_kind: target.kind,
       target_requested: target.requested,
       target_resolved: target.resolved,

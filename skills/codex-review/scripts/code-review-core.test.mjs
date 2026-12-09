@@ -1082,6 +1082,17 @@ test('previous/ record that is not a known v2 record is rejected', () => {
   r.cleanup();
 });
 
+test('previous/ record with a non-object candidate is rejected', () => {
+  const r = repairRepo();
+  for (const key of ['candidates', 'scenarios', 'gaps']) {
+    for (const item of [null, 'C1', ['C1']]) {
+      const result = { ...v2Result(), [key]: [item] };
+      assert.throws(() => checkPrevious(r.dir, r.record({ result })), mismatch, `${key}: ${JSON.stringify(item)}`);
+    }
+  }
+  r.cleanup();
+});
+
 test('previous/ candidate off HEAD or absent is not on HEAD', () => {
   const r = repairRepo();
   assert.deepEqual(checkPrevious(r.dir, r.record({ candidate_sha: null })), { candidateOnHead: false });
