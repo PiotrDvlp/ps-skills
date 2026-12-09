@@ -10,9 +10,11 @@ import {
   validateAgainstSchema, validateSemantics, findUnanchoredIssues, deriveFinalVerdict,
   buildPathspecs, makeDelimiter, assemblePrompt, renderBody,
   validateModel, resolveModelFromOutput, ReviewError, PROTOCOL_VERSION,
+  ALLOWED_MODELS, DEFAULT_MODEL,
   findUncheckedPaths, findForeignChecked, readRunDepth,
 } from './code-review-core.mjs';
 import { makeRepo, write, commitAll } from './test-helpers.mjs';
+import { ALLOWED_MODELS as SV_ALLOWED_MODELS, DEFAULT_MODEL as SV_DEFAULT_MODEL } from '../../second-view/scripts/codex-args.mjs';
 
 const SCHEMA = JSON.parse(readFileSync(new URL('../references/code-review-output.schema.json', import.meta.url), 'utf8'));
 const tmp = () => mkdtempSync(join(tmpdir(), 'cxr-tmp-'));
@@ -519,6 +521,14 @@ test('prompt/ omitting context leaves the prompt exactly as it was', () => {
   const stable = (p) => p.replace(/[0-9a-f]{16}/g, 'NONCE');
   assert.equal(stable(assemblePrompt(args)), stable(assemblePrompt({ ...args, context: null })));
   assert.equal(assemblePrompt(args).includes('Verification the caller'), false);
+});
+
+// ---------------------------------------------------------------- parity/
+
+test('parity/ ALLOWED_MODELS and DEFAULT_MODEL match second-view', () => {
+  assert.deepEqual(ALLOWED_MODELS, SV_ALLOWED_MODELS);
+  assert.equal(DEFAULT_MODEL, 'gpt-6.2-astra');
+  assert.equal(SV_DEFAULT_MODEL, 'gpt-6.2-astra');
 });
 
 // ---------------------------------------------------------------- provenance/

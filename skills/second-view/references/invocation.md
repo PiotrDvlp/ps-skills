@@ -42,12 +42,11 @@ Success prints one JSON object on stdout: `ok`, `model`, `reasoning_effort` (`me
 
 ## Model resolution
 
-Default `gpt-6.1-sol` (`DEFAULT_MODEL` in `scripts/codex-args.mjs`, the same as codex-review's). `gpt-6-astra` is the top
-tier, an explicit opt-in for hard, high-stakes design calls, matching `codex-review`. `--deep`
+Default `gpt-6.2-astra` (`DEFAULT_MODEL` in `scripts/codex-args.mjs`, the same as codex-review's). `--deep`
 raises effort to `xhigh` on the ALREADY-RESOLVED model rather than switching models.
 
-`buildCodexArgs` accepts only `ALLOWED_MODELS`: `gpt-6.1-sol`, `gpt-6-astra`, `gpt-6-sol`,
-`gpt-6.1-terra`, `gpt-6-luna`, `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna`, the same list as
+`buildCodexArgs` accepts only `ALLOWED_MODELS`: `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-sol`, `gpt-6-astra`,
+`gpt-6-sol`, `gpt-6.1-terra`, `gpt-6-luna`, `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna`, the same list as
 `codex-review`'s `code-review-core.mjs` (a parity test holds them equal). `gpt-5.6-pro` gets its
 own error: it returns HTTP 400 "not supported when using Codex with a ChatGPT account".
 
