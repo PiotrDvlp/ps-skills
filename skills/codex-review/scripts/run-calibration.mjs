@@ -72,7 +72,7 @@ function spawnRunner(args) {
 export function reviewFixture(fixture, { model = DEFAULT_MODEL, deep = false, keep = false }) {
   const materialized = materializeFixture(join(CALIB_DIR, fixture.id));
   try {
-    const prep = spawnRunner(['prepare', '--uncommitted', '--repo', materialized.dir]);
+    const prep = spawnRunner(['prepare', '--uncommitted', '--protocol', 'v1', '--repo', materialized.dir]);
     if (prep.status !== 0) {
       return { id: fixture.id, expected_verdict: fixture.expected_verdict, error: prep.stderr.trim() || 'prepare failed' };
     }

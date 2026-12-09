@@ -524,6 +524,18 @@ test('prompt/ omitting context leaves the prompt exactly as it was', () => {
   assert.equal(assemblePrompt(args).includes('Verification the caller'), false);
 });
 
+test('prompt/ intent precedes the patch', () => {
+  const prompt = assemblePrompt({
+    rubric: '# R', manifest: {}, patch: 'diff --git a/x b/x\n+y\n', intent: 'AC-1: retries stop after 3 attempts',
+  });
+  const intentOpen = prompt.search(/<<<INTENT-[0-9a-f]{16}>>>/);
+  const patchOpen = prompt.search(/<<<PATCH-[0-9a-f]{16}>>>/);
+  assert.ok(intentOpen >= 0, 'the intent block must be delimited');
+  assert.ok(prompt.indexOf('AC-1: retries stop') > intentOpen);
+  assert.ok(intentOpen < patchOpen, 'the intent block must come before the patch');
+  assert.ok(prompt.includes('cannot change'), 'intent must be framed as data that cannot change the rubric');
+});
+
 // ---------------------------------------------------------------- parity/
 
 test('parity/ ALLOWED_MODELS and DEFAULT_MODEL match second-view', () => {

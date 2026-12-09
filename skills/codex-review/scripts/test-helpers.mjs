@@ -99,3 +99,25 @@ export function goodResult(overrides = {}) {
     ...overrides,
   }, null, 2);
 }
+
+/** A v2 result that passes the v2 schema and validateSemanticsV2: one holding scenario, no candidates. */
+export function goodResultV2(overrides = {}) {
+  return JSON.stringify({
+    protocol_version: 'codex-review-code/v2',
+    verdict: 'PASS',
+    scenarios: [{
+      id: 'S1',
+      entry_point: 'a.txt read by its only caller',
+      events: 'caller reads a.txt after the change',
+      expected: 'caller receives v2',
+      expected_source: { kind: 'inferred-from-patch', ref: null },
+      status: 'holds',
+      evidence: ['a.txt:1'],
+    }],
+    candidates: [],
+    gaps: [],
+    checked: [{ path: 'a.txt', verified: 'read the file and its only caller' }],
+    prior_findings: [],
+    ...overrides,
+  }, null, 2);
+}

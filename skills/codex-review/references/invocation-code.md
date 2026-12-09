@@ -23,6 +23,19 @@ node "${CLAUDE_SKILL_DIR}/scripts/run-code-review.mjs" prepare --base <branch> [
 node "${CLAUDE_SKILL_DIR}/scripts/run-code-review.mjs" prepare --commit <sha> [flags]
 ```
 
+`prepare` also takes the protocol and the intent:
+
+| flag | meaning |
+|---|---|
+| `--protocol v1\|v2` | review protocol (default `v2`): v2 uses `rubric-code-v2.md` and `code-review-output.v2.schema.json`; v1 keeps `rubric-code.md` and the v1 schema unchanged. Any other value is `[usage]`. |
+| `--intent <file>` | v2 only: text written before the code (ticket fields, acceptance criteria, spec excerpt, interface contract). A missing file aborts with `no_intent`; with `--protocol v1` it is `[usage]`. |
+
+`prepare` copies the intent file into the bundle and records `protocol` and
+`intent_sha256` in the manifest. `run` reads only the bundle copy and aborts with
+`bundle_tampered` when its hash differs; the source file is never read again, so
+editing it after `prepare` has no effect. `run` refuses `--protocol` and
+`--intent` with `[usage]`: the bundle already fixes both.
+
 `prepare` resolves the target, builds the patch, and prints JSON:
 
 ```json
@@ -51,8 +64,29 @@ node "${CLAUDE_SKILL_DIR}/scripts/run-code-review.mjs" discard --bundle <dir>   
 
 `run` re-hashes the patch against the manifest, spawns Codex exactly once, runs
 all three validation layers, and prints a result object containing `ok`,
-`reviewer_verdict`, `final_verdict`, `issue_count`, `body`, and `frontmatter`.
-Any failure exits nonzero and prints **no** result.
+`reviewer_verdict`, `final_verdict`, `issue_count`, `body`, `record`, and
+`frontmatter`. Any failure exits nonzero and prints **no** result. For v2,
+`issue_count` counts confirmed plus unverified candidates.
+
+`record` is the structured review record, for both protocols:
+
+- envelope: `record_version`, `protocol`, `repo_root_commit` (first root commit),
+  `target_kind`, `base_sha` (merge base for `--base`, first parent for `--commit`
+  or `null` for a root commit, `HEAD` at prepare for `--uncommitted`),
+  `candidate_sha` (the reviewed commit, `null` for `--uncommitted`), `head_sha`,
+  `diff_sha256`, `scope`, `intent_sha256`, `context_sha256`,
+  `previous_record_sha256`, `model_resolved`, `reasoning_effort`,
+  `rubric_sha256`, `duration_ms` (the Codex child only);
+- `result`: the validated Codex output;
+- `derived`: `final_verdict`, `cap_reasons` (always `[]` for v1), `unanchored`
+  (candidate ids for v2, 1-based issue numbers for v1), `unchecked_paths`.
+
+The v2 `body` has these sections, in order: `## Verdict` (with the cap reasons
+when the final verdict differs), `## Confirmed findings`, `## Unverified findings`
+(missing evidence and the next check from its gap), `## Scenarios` (id, status,
+expected source), `## Gaps and open questions`, `## Prior findings` (only in a
+repair round), `## Checked`, `## Incomplete coverage`, `## Refuted`. Empty
+Checked, Incomplete coverage and Refuted sections are left out.
 
 `--context <file>` passes verification the caller already performed (for example,
 a scenario measured red on the base and green on the candidate). It is rendered as
@@ -106,7 +140,10 @@ Two fields, and they are not interchangeable:
 
 - `reviewer_verdict` — exactly what Codex returned, after validation. A reviewer
   whose verdict contradicts its own issue severities aborts the run.
-- `final_verdict` — derived. If any path changed with no reviewable line content
+- `final_verdict` — derived. In v2 the reviewer verdict counts only confirmed
+  candidates, and a `PASS` is also capped at `NEEDS-WORK` by a gap with
+  `material: true` or an unverified BLOCKER; `record.derived.cap_reasons` names
+  each rule that fired. If any path changed with no reviewable line content
   (binary, submodule) and the reviewer said `PASS`, this is `NEEDS-WORK`, so a
   `PASS` never overstates coverage.
 
@@ -130,11 +167,12 @@ compare across model families.
 
 All abort with a distinct code, write nothing, and never retry:
 
-`empty_patch`, `too_large`, `octopus_merge`, `git_failed`, `bundle_tampered`,
+`empty_patch`, `too_large`, `octopus_merge`, `git_failed`, `no_intent`, `bundle_tampered`,
 `model_not_allowed`, `model_fallback`, `model_unresolved`, `model_mismatch`,
 `drift_before_run`, `drift_during_run`, `codex_failed`, `timeout`, `empty_output`,
 `invalid_json`, `schema_violation`, `protocol_mismatch`, `too_many_issues`,
-`verdict_mismatch`.
+`verdict_mismatch`; v2 adds `duplicate_id`, `bad_reference`, `missing_evidence`,
+`ungapped`, `prior_findings_mismatch`.
 
 `codex_failed` (for example "Selected model is at capacity") and `timeout` (Codex
 ran past 900 s and was killed; env `CXR_RUN_TIMEOUT_MS` overrides) keep the bundle and
@@ -147,7 +185,8 @@ with `prepare`.
 A finding whose `path:line` is not an added or deleted line of the patch (a
 context line, or a file outside the diff) does not abort the run. It stays in
 the result, the note marks it `unanchored: not a changed line of the patch`, and
-`frontmatter.unanchored_issues` lists its 1-based number. Check the claim
+`frontmatter.unanchored_issues` lists its 1-based number (v1), or
+`frontmatter.unanchored_candidates` lists its candidate id (v2). Check the claim
 yourself before acting on it, and record it in `## Disposition` like any other.
 
 ## Staged files

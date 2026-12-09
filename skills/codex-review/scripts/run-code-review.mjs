@@ -23,12 +23,16 @@ import {
   resolveTarget, buildPatch, countUntracked, stateDigest, parsePatch,
   validateAgainstSchema, validateSemantics, findUnanchoredIssues, findUncheckedPaths, findForeignChecked, deriveFinalVerdict, readRunDepth,
   assemblePrompt, renderBody, validateModel, resolveModelFromOutput, DEFAULT_MODEL,
-  sha256, git, ReviewError, PROTOCOL_VERSION, SOFT_WARN_BYTES, HARD_REFUSE_BYTES, CODEX_TIMEOUT_MS,
+  sha256, git, ReviewError, SOFT_WARN_BYTES, HARD_REFUSE_BYTES, CODEX_TIMEOUT_MS,
+  PROTOCOLS, DEFAULT_PROTOCOL, validateSemanticsV2, deriveFinalVerdictV2, findUnanchoredCandidates, renderBodyV2,
+  buildRecord, targetShas,
 } from './code-review-core.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const SCHEMA_PATH = join(HERE, '..', 'references', 'code-review-output.schema.json');
-const RUBRIC_PATH = join(HERE, '..', 'references', 'rubric-code.md');
+const REFERENCES = join(HERE, '..', 'references');
+const SCHEMA_FILES = { v1: 'code-review-output.schema.json', v2: 'code-review-output.v2.schema.json' };
+const RUBRIC_FILES = { v1: 'rubric-code.md', v2: 'rubric-code-v2.md' };
+const INTENT_FILE = 'intent.md';
 const BUNDLE_PREFIX = 'cxr-bundle-';
 const BUNDLE_TTL_MS = 24 * 60 * 60 * 1000;
 const RETRYABLE_CODES = new Set(['codex_failed', 'timeout']);
@@ -61,6 +65,8 @@ function parseArgs(argv) {
       case '--bundle': out.bundle = next(); break;
       case '--keep-artifacts': out.keep = true; break;
       case '--context': out.context = next(); break;
+      case '--protocol': out.protocol = next(); break;
+      case '--intent': out.intent = next(); break;
       default: die('usage', `unknown argument ${a}`);
     }
   }
@@ -98,11 +104,19 @@ function cmdPrepare(args) {
   const repoRoot = git(args.repo ?? process.cwd(), ['rev-parse', '--show-toplevel']).trim();
   const selector = args.selector ?? { kind: 'uncommitted' };
   const scope = { paths: args.paths, excludes: args.excludes, trackedOnly: !!args.trackedOnly };
+  const protocol = args.protocol ?? DEFAULT_PROTOCOL;
+  if (!(protocol in PROTOCOLS)) die('usage', `--protocol must be ${Object.keys(PROTOCOLS).join(' or ')}`);
+  if (args.intent && protocol === 'v1') die('usage', '--intent needs --protocol v2');
 
   const bundle = mkdtempSync(join(tmpdir(), BUNDLE_PREFIX));
   chmodSync(bundle, 0o700);
 
   try {
+    let intent = null;
+    if (args.intent) {
+      if (!existsSync(args.intent)) throw new ReviewError('no_intent', `--intent ${args.intent} does not exist`);
+      intent = readFileSync(args.intent);
+    }
     const target = resolveTarget(repoRoot, selector);
     const patch = buildPatch(repoRoot, target, scope, { tmpDir: bundle });
     if (!patch.trim()) throw new ReviewError('empty_patch', 'the selected diff is empty; nothing to review');
@@ -118,10 +132,13 @@ function cmdPrepare(args) {
     const diffSha = sha256(patch);
 
     writeFileSync(join(bundle, 'patch.diff'), patch);
+    if (intent) writeFileSync(join(bundle, INTENT_FILE), intent);
     const manifest = {
-      protocol_version: PROTOCOL_VERSION,
+      protocol,
+      protocol_version: PROTOCOLS[protocol],
       created_at: new Date().toISOString(),
       repo_root: repoRoot,
+      ...targetShas(repoRoot, target),
       target_kind: target.kind,
       target_requested: target.requested,
       target_resolved: target.resolved,
@@ -135,7 +152,8 @@ function cmdPrepare(args) {
       // during that window would leave both run-side digests agreeing on the
       // new state while Codex reviewed a patch describing the old one.
       state_digest_prepare: stateDigest(repoRoot),
-      rubric_sha256: sha256(readFileSync(RUBRIC_PATH)),
+      rubric_sha256: sha256(readFileSync(join(REFERENCES, RUBRIC_FILES[protocol]))),
+      intent_sha256: intent ? sha256(intent) : null,
     };
     writeFileSync(join(bundle, 'manifest.json'), JSON.stringify(manifest, null, 2));
 
@@ -180,6 +198,7 @@ async function cmdRun(args) {
   const bundle = args.bundle;
   if (!bundle || !existsSync(bundle)) die('no_bundle', `--bundle <dir> is required and must exist (got ${bundle})`);
   if (!isBundle(bundle)) die('not_a_bundle', `${bundle} was not made by prepare; refusing to use or delete it`);
+  if (args.protocol || args.intent) die('usage', '--protocol and --intent belong to prepare');
 
   const cleanup = () => { if (!args.keep) rmSync(bundle, { recursive: true, force: true }); };
   const onSignal = () => { cleanup(); process.exit(130); };
@@ -190,6 +209,9 @@ async function cmdRun(args) {
     const manifest = JSON.parse(readFileSync(join(bundle, 'manifest.json'), 'utf8'));
     const patch = readFileSync(join(bundle, 'patch.diff'), 'utf8');
     const repoRoot = manifest.repo_root;
+    const protocol = manifest.protocol ?? 'v1';
+    const schemaPath = join(REFERENCES, SCHEMA_FILES[protocol]);
+    const rubricPath = join(REFERENCES, RUBRIC_FILES[protocol]);
 
     // Re-hash: matching the stored value only proves the manifest is internally
     // consistent, not that the artifact on disk is the one that was measured.
@@ -197,6 +219,15 @@ async function cmdRun(args) {
     if (actual !== manifest.diff_sha256) {
       throw new ReviewError('bundle_tampered',
         `patch.diff hash ${actual} != manifest ${manifest.diff_sha256}; the bundle changed between phases`);
+    }
+    let intent = null;
+    if (manifest.intent_sha256) {
+      const intentPath = join(bundle, INTENT_FILE);
+      const intentBytes = existsSync(intentPath) ? readFileSync(intentPath) : null;
+      if (!intentBytes || sha256(intentBytes) !== manifest.intent_sha256) {
+        throw new ReviewError('bundle_tampered', `${INTENT_FILE} is missing or differs from the manifest hash`);
+      }
+      intent = intentBytes.toString('utf8');
     }
 
     const model = validateModel(args.model ?? DEFAULT_MODEL);
@@ -210,8 +241,9 @@ async function cmdRun(args) {
     if (args.context && !existsSync(args.context)) {
       throw new ReviewError('no_context', `--context ${args.context} does not exist`);
     }
+    const context = args.context ? readFileSync(args.context, 'utf8') : null;
     const prompt = assemblePrompt({
-      rubric: readFileSync(RUBRIC_PATH, 'utf8'),
+      rubric: readFileSync(rubricPath, 'utf8'),
       manifest: {
         target_kind: manifest.target_kind,
         target_resolved: manifest.target_resolved,
@@ -219,15 +251,17 @@ async function cmdRun(args) {
         diff_sha256: manifest.diff_sha256,
       },
       patch,
-      context: args.context ? readFileSync(args.context, 'utf8') : null,
+      context,
+      intent,
     });
     const promptPath = join(bundle, 'prompt.md');
     writeFileSync(promptPath, prompt);
 
     const outFile = join(bundle, 'final.json');
-    const argv = buildCodexArgv({ model, deep: args.deep, repoRoot, schemaPath: SCHEMA_PATH, outFile });
+    const argv = buildCodexArgv({ model, deep: args.deep, repoRoot, schemaPath, outFile });
 
     const fd = openSync(promptPath, 'r');    // stdin from file == `< prompt-file`
+    const startedAt = Date.now();
     const child = spawn('codex', argv, { stdio: [fd, 'pipe', 'pipe'] });
     let stdout = '', stderr = '';
     child.stdout.on('data', (d) => { stdout += d; });
@@ -254,6 +288,7 @@ async function cmdRun(args) {
     } finally {
       closeSync(fd);
     }
+    const durationMs = Date.now() - startedAt;
     saveLogs();
 
     if (exit !== 0) throw new ReviewError('codex_failed', `codex exited ${exit}\n${stderr.slice(-4000)}`);
@@ -272,10 +307,11 @@ async function cmdRun(args) {
 
     // Layer 1 locally too: the fake-codex test adapter cannot enforce a remote
     // schema, so without this the schema contract would be untested.
-    validateAgainstSchema(parsed, JSON.parse(readFileSync(SCHEMA_PATH, 'utf8')));
-    validateSemantics(parsed);
+    validateAgainstSchema(parsed, JSON.parse(readFileSync(schemaPath, 'utf8')));
+    if (protocol === 'v2') validateSemanticsV2(parsed);
+    else validateSemantics(parsed);
     const { citations, renames } = parsePatch(patch);
-    const unanchored = findUnanchoredIssues(parsed, citations);
+    const unanchored = protocol === 'v2' ? findUnanchoredCandidates(parsed, citations) : findUnanchoredIssues(parsed, citations);
     const unchecked = findUncheckedPaths(parsed, citations, renames);
     const foreignChecked = findForeignChecked(parsed, citations, renames);
 
@@ -285,17 +321,39 @@ async function cmdRun(args) {
         `repository changed while Codex was reviewing (${digestBefore} -> ${digestAfter})`);
     }
 
-    const finalVerdict = deriveFinalVerdict(parsed.verdict, manifest.unreviewable_paths, unchecked);
-    const depth = readRunDepth(stdout, stderr,
-      join(process.env.CODEX_HOME ?? join(homedir(), '.codex'), 'sessions'));
-    const body = renderBody(parsed, {
-      finalVerdict,
+    const coverage = {
       unreviewable: manifest.unreviewable_paths,
       unchecked,
       foreignChecked,
       untrackedIncluded: manifest.untracked_included,
       unanchored,
+    };
+    let finalVerdict, capReasons, body, unanchoredRefs, issueCount;
+    if (protocol === 'v2') {
+      ({ finalVerdict, capReasons } = deriveFinalVerdictV2(parsed, {
+        unreviewablePaths: manifest.unreviewable_paths, uncheckedPaths: unchecked,
+      }));
+      body = renderBodyV2(parsed, { finalVerdict, capReasons }, coverage);
+      unanchoredRefs = unanchored.map((n) => parsed.candidates[n].id);
+      issueCount = parsed.candidates.filter((c) => c.status !== 'refuted').length;
+    } else {
+      finalVerdict = deriveFinalVerdict(parsed.verdict, manifest.unreviewable_paths, unchecked);
+      capReasons = [];
+      body = renderBody(parsed, { finalVerdict, ...coverage });
+      unanchoredRefs = unanchored.map((n) => n + 1);
+      issueCount = parsed.issues.length;
+    }
+    const reasoningEffort = args.deep ? 'xhigh' : 'high';
+    const record = buildRecord({
+      manifest,
+      protocol,
+      result: parsed,
+      derived: { final_verdict: finalVerdict, cap_reasons: capReasons, unanchored: unanchoredRefs, unchecked_paths: unchecked },
+      inputs: { intent_sha256: manifest.intent_sha256 ?? null, context_sha256: context === null ? null : sha256(context) },
+      run: { model_resolved: modelResolved, reasoning_effort: reasoningEffort, duration_ms: durationMs },
     });
+    const depth = readRunDepth(stdout, stderr,
+      join(process.env.CODEX_HOME ?? join(homedir(), '.codex'), 'sessions'));
 
     console.log(JSON.stringify({
       ok: true,
@@ -303,14 +361,16 @@ async function cmdRun(args) {
       title: `Codex review — ${manifest.target_resolved}`,
       reviewer_verdict: parsed.verdict,
       final_verdict: finalVerdict,
-      issue_count: parsed.issues.length,
+      issue_count: issueCount,
       body,
+      record,
       frontmatter: {
+        protocol,
         model_requested: model,
         model_resolved: modelResolved,
-        reasoning_effort: args.deep ? 'xhigh' : 'high',
+        reasoning_effort: reasoningEffort,
         sandbox: 'read-only',
-        rubric: 'rubric-code.md',
+        rubric: RUBRIC_FILES[protocol],
         rubric_sha256: manifest.rubric_sha256,
         diff_sha256: manifest.diff_sha256,
         target_kind: manifest.target_kind,
@@ -319,7 +379,7 @@ async function cmdRun(args) {
         scope: manifest.scope,
         untracked_included: manifest.untracked_included,
         unreviewable_paths: manifest.unreviewable_paths,
-        unanchored_issues: unanchored.map((n) => n + 1),
+        [protocol === 'v2' ? 'unanchored_candidates' : 'unanchored_issues']: unanchoredRefs,
         unchecked_paths: unchecked,
         review_depth: depth,
         state_digest: digestAfter,
