@@ -37,7 +37,7 @@ Flags:
 - `--context <file>` (code, `run` phase): verification already performed. See hard rule 2.
 - `--filter <id>`, `--threshold <recall>` (calibration only): one fixture; exit 1 when recall is below the value.
 - `--claude-model <name>` (duel): model of the Claude-track subagent, one of `sonnet | opus | haiku | fable`. Omit it to inherit the session model.
-- `--repo <path>` (design, plan, duel): repo root for `-C`; overrides plan frontmatter and `git rev-parse`. See `references/repo-root.md`.
+- `--repo <path>` (design, plan; duel only when the user passes it): repo root for `-C`; overrides plan frontmatter and `git rev-parse`. See `references/repo-root.md`.
 - `--out <path>` (all review modes): output path override. See `references/output-routing.md`.
 - `--force`: skips the size question, the plan acceptance-criteria gate (`check-plan.mjs` exit 1) and the thin-brief question in duel mode. It never skips the hard size refusal or `check-plan.mjs` exit 2.
 
@@ -93,7 +93,7 @@ Read each file before the action named in its row.
 
 | File | Mode | Read before |
 |---|---|---|
-| `references/invocation-code.md` | code | any Jira fetch, and `prepare` |
+| `references/invocation-code.md` | code | any Jira fetch, `prepare`, and any edit of a `rubric-code*.md` file |
 | `references/invocation-design-plan.md` | design, plan | starting `run-exec.mjs` |
 | `references/repo-root.md` | design, plan | choosing `--repo` |
 | `references/invocation-duel.md` | duel | building the shared prompt |
@@ -132,4 +132,4 @@ Design duel saved to <absolute-path> (verdict: <winner-or-hybrid>, convergence p
 
 When the note is in a temp directory, say so in the same reply (`references/output-routing.md`).
 
-Then stop. Do not iterate, do not address the issues, do not start Codex again. The user (or Claude in the next turn) decides what to act on. A review or a duel is one Codex round per invocation; another round needs a new invocation from the user. Rerunning a runner that refused with `nested_sandbox` before Codex started is not a second round. Calibration is the exception: its runner makes one Codex call per fixture.
+Then stop. Do not iterate, do not address the issues, do not start Codex again. The user (or Claude in the next turn) decides what to act on. A review or a duel is one Codex round per invocation; another round needs a new invocation from the user. Rerunning a runner that refused with `nested_sandbox` before Codex started is not a second round, and neither is the `run --bundle <same dir>` retry after `codex_failed` or `timeout` that `references/invocation-code.md` prescribes. Calibration is the exception: its runner makes one Codex call per fixture.
