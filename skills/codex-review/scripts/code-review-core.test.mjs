@@ -1003,6 +1003,27 @@ test('v2/ unverified BLOCKER caps PASS', () => {
   assert.deepEqual(capReasons, ['unchecked paths: b.js', 'unverified BLOCKER C7']);
 });
 
+test('v2/ a violated scenario that no live candidate names caps PASS', () => {
+  const violated = [scenario({ id: 'S1', status: 'violated' }), scenario({ id: 'S2', status: 'violated' })];
+  const result = v2Result({
+    scenarios: violated,
+    candidates: [
+      candidate({ id: 'C1', severity: 'SUGGESTION', scenario_ids: ['S1'] }),
+      candidate({ id: 'C2', scenario_ids: ['S2'], status: 'refuted', missing_evidence: 'guarded' }),
+    ],
+  });
+  validateSemanticsV2(result);
+  assert.deepEqual(deriveFinalVerdictV2(result),
+    { finalVerdict: 'NEEDS-WORK', capReasons: ['scenario S2 violated with no live candidate'] });
+  const named = v2Result({
+    scenarios: violated,
+    candidates: [candidate({ id: 'C1', severity: 'SUGGESTION', scenario_ids: ['S1'] }),
+      candidate({ id: 'C2', scenario_ids: ['S2'], status: 'unverified', missing_evidence: 'x' })],
+    gaps: [gap({ id: 'G1', candidate_id: 'C2' })],
+  });
+  assert.deepEqual(deriveFinalVerdictV2(named), { finalVerdict: 'PASS', capReasons: [] });
+});
+
 test('v2/ schema accepts null and boolean and rejects a wrong type', () => {
   const ok = v2Result({ gaps: [gap({ scenario_id: null, material: true })] });
   assert.equal(validateAgainstSchema(ok, SCHEMA_V2), ok);

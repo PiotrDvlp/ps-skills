@@ -76,7 +76,9 @@ Work through these in order.
 3. **Trace each scenario** from a real entry point to its final state and
    effects. Record the ordered `path:line` trace in `evidence` for scenarios that
    hold, not only for failures. A scenario is `holds`, `violated`, or `open` when
-   the trace cannot be completed.
+   the trace cannot be completed. A `violated` scenario needs a `confirmed` or
+   `unverified` candidate of this round that names it in `scenario_ids`; the
+   runner caps a `PASS` at `NEEDS-WORK` when none does.
 4. **Discover candidates, then verify each one in a separate pass.** For every
    candidate check: is it reachable from a real entry point; where does the
    expected behaviour come from; is it introduced by this change; is it defeated
@@ -159,8 +161,9 @@ verdict contradicts them is rejected:
 Unverified and refuted candidates, and `resolved` or `unverified` prior
 findings, do not move the verdict. The runner itself caps a `PASS` at
 `NEEDS-WORK` when a gap is `material`, an unverified candidate is rated BLOCKER,
-or a prior BLOCKER is classified `unverified`, so rate them honestly rather than
-to steer the verdict.
+a prior BLOCKER is classified `unverified`, or a `violated` scenario is named by
+no confirmed or unverified candidate, so rate them honestly rather than to steer
+the verdict.
 
 `PASS` with no confirmed candidates is valid for a clean change, but only after
 you have checked every changed file (see Coverage). Report every defect you can

@@ -581,9 +581,10 @@ export function deriveFinalVerdict(reviewerVerdict, unreviewablePaths, unchecked
   return reviewerVerdict;
 }
 
-/** PASS capped to NEEDS-WORK by unreviewable/unchecked paths, a material gap, or an unverified BLOCKER (this round's or a prior one); capReasons names each rule that fired. */
+/** PASS capped to NEEDS-WORK by unreviewable/unchecked paths, a material gap, an unverified BLOCKER (this round's or a prior one), or a violated scenario no live candidate names; capReasons names each rule that fired. */
 export function deriveFinalVerdictV2(result, { unreviewablePaths = [], uncheckedPaths = [], previous = null } = {}) {
   if (result.verdict !== 'PASS') return { finalVerdict: result.verdict, capReasons: [] };
+  const namedByLive = new Set(result.candidates.filter((c) => LIVE_STATUSES.has(c.status)).flatMap((c) => c.scenario_ids));
   const capReasons = [
     ...(unreviewablePaths.length ? [`unreviewable paths: ${unreviewablePaths.join(', ')}`] : []),
     ...(uncheckedPaths.length ? [`unchecked paths: ${uncheckedPaths.join(', ')}`] : []),
@@ -592,6 +593,8 @@ export function deriveFinalVerdictV2(result, { unreviewablePaths = [], unchecked
       .map((c) => `unverified BLOCKER ${c.id}`),
     ...priorWithSeverity(result, previous).filter((p) => p.status === 'unverified' && p.severity === 'BLOCKER')
       .map((p) => `unverified prior BLOCKER ${p.prior_id}`),
+    ...result.scenarios.filter((sc) => sc.status === 'violated' && !namedByLive.has(sc.id))
+      .map((sc) => `scenario ${sc.id} violated with no live candidate`),
   ];
   return { finalVerdict: capReasons.length ? 'NEEDS-WORK' : 'PASS', capReasons };
 }

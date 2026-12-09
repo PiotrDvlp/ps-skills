@@ -199,8 +199,9 @@ Two fields, and they are not interchangeable:
 - `final_verdict` — derived. In v2 the reviewer verdict counts confirmed
   candidates and, in a repair round, prior candidates classified `persists` (with
   their prior severity). A `PASS` is also capped at `NEEDS-WORK` by a gap with
-  `material: true`, an unverified BLOCKER, or a prior BLOCKER classified
-  `unverified`; `record.derived.cap_reasons` names
+  `material: true`, an unverified BLOCKER, a prior BLOCKER classified
+  `unverified`, or a `violated` scenario that no confirmed or unverified
+  candidate names; `record.derived.cap_reasons` names
   each rule that fired. If any path changed with no reviewable line content
   (binary, submodule) and the reviewer said `PASS`, this is `NEEDS-WORK`, so a
   `PASS` never overstates coverage.
