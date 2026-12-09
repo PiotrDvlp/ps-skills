@@ -250,6 +250,14 @@ export function buildPatch(repoRoot, target, scope = {}, { tmpDir } = {}) {
   return git(repoRoot, ['diff', 'HEAD', ...DIFF_FLAGS, ...sep], { env });
 }
 
+/** True when the working tree differs from HEAD inside the scope; untracked files count unless trackedOnly. */
+export function hasUncommittedChanges(repoRoot, scope = {}) {
+  const pathspecs = buildPathspecs(scope);
+  const sep = pathspecs.length ? ['--', ...pathspecs] : [];
+  if (git(repoRoot, ['diff', 'HEAD', '--name-only', '-z', ...sep])) return true;
+  return !scope.trackedOnly && countUntracked(repoRoot, scope) > 0;
+}
+
 export function countUntracked(repoRoot, scope = {}) {
   if (scope.trackedOnly) return 0;
   const pathspecs = buildPathspecs(scope);

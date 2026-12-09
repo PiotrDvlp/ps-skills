@@ -229,9 +229,9 @@ function committedRepo() {
   return r;
 }
 
-/** Reviews HEAD as a first round and saves its record outside the repo. */
-function firstRound(r) {
-  const prep = JSON.parse(runner('prepare', ['--commit', 'HEAD', '--repo', r.dir]).stdout);
+/** Reviews the target (HEAD by default) as a first round and saves its record outside the repo. */
+function firstRound(r, target = ['--commit', 'HEAD']) {
+  const prep = JSON.parse(runner('prepare', [...target, '--repo', r.dir]).stdout);
   const fake = makeFakeCodex({ json: priorResult() });
   const res = runner('run', ['--bundle', prep.bundle], { fakeDir: fake.dir });
   fake.cleanup();
@@ -338,6 +338,36 @@ test('repair/ unreadable or foreign previous record aborts prepare', () => {
   const res = runner('prepare', ['--commit', 'HEAD', '--previous', foreign.path, '--repo', r.dir]);
   assert.match(res.stderr, /^\[previous_mismatch\].*another repository/);
   foreign.cleanup(); other.cleanup(); bad.cleanup(); r.cleanup();
+});
+
+test('repair/ uncommitted round 1 then an uncommitted repair reviews base → repair', () => {
+  const r = dirtyRepo();
+  const prior = firstRound(r, ['--uncommitted']);
+  write(r.dir, 'a.txt', 'v3\n');
+  const prepRes = runner('prepare', ['--uncommitted', '--previous', prior.path, '--repo', r.dir]);
+  assert.equal(prepRes.status, 0, prepRes.stderr);
+  const { bundle } = JSON.parse(prepRes.stdout);
+  assert.match(readFileSync(join(bundle, 'patch.diff'), 'utf8'), /^\+v3$/m);
+  const fake = makeFakeCodex({ json: repairResult(resolvedC1) });
+  const res = runner('run', ['--bundle', bundle], { fakeDir: fake.dir });
+  assert.equal(res.status, 0, res.stderr);
+  const out = JSON.parse(res.stdout);
+  assert.equal(out.record.base_sha, prior.baseSha);
+  assert.match(out.body, /candidate not reconstructable or not under HEAD; reviewed base → repair only/);
+  fake.cleanup(); prior.cleanup(); r.cleanup();
+});
+
+test('repair/ commit-range target with an uncommitted repair is refused', () => {
+  const r = dirtyRepo();
+  const prior = firstRound(r, ['--uncommitted']);
+  commitAll(r.g, 'candidate');
+  write(r.dir, 'a.txt', 'v3\n');
+  for (const target of [['--base', prior.baseSha], ['--commit', 'HEAD']]) {
+    const res = runner('prepare', [...target, '--previous', prior.path, '--repo', r.dir]);
+    assert.notEqual(res.status, 0, `${target[0]}: a patch without the uncommitted repair must not pass`);
+    assert.match(res.stderr, /^\[previous_mismatch\].*uncommitted.*commit the repair first/, res.stderr);
+  }
+  prior.cleanup(); r.cleanup();
 });
 
 test('repair/ changed previous copy in the bundle aborts', () => {

@@ -25,7 +25,7 @@ import {
   assemblePrompt, renderBody, validateModel, resolveModelFromOutput, DEFAULT_MODEL,
   sha256, git, ReviewError, SOFT_WARN_BYTES, HARD_REFUSE_BYTES, CODEX_TIMEOUT_MS,
   PROTOCOLS, DEFAULT_PROTOCOL, validateSemanticsV2, deriveFinalVerdictV2, findUnanchoredCandidates, renderBodyV2,
-  buildRecord, targetShas, checkPrevious,
+  buildRecord, targetShas, checkPrevious, hasUncommittedChanges,
 } from './code-review-core.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -137,7 +137,14 @@ function cmdPrepare(args) {
     if (previous && shas.base_sha !== previous.record.base_sha) {
       throw new ReviewError('previous_mismatch',
         `target base ${shas.base_sha} differs from the record's base ${previous.record.base_sha}; `
-        + `a repair round reviews base → repair: use --base ${previous.record.base_sha}`);
+        + `a repair round reviews base → repair: commit any uncommitted repair, then use --base ${previous.record.base_sha}`);
+    }
+    if (previous && target.kind !== 'uncommitted' && hasUncommittedChanges(repoRoot, scope)) {
+      const hint = shas.head_sha === previous.record.base_sha
+        ? 'use --uncommitted, or commit the repair first'
+        : `commit the repair first, then use --base ${previous.record.base_sha}`;
+      throw new ReviewError('previous_mismatch',
+        `the working tree has uncommitted changes that a --${target.kind} patch leaves out; ${hint}`);
     }
     const patch = buildPatch(repoRoot, target, scope, { tmpDir: bundle });
     if (!patch.trim()) throw new ReviewError('empty_patch', 'the selected diff is empty; nothing to review');

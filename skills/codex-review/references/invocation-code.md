@@ -49,7 +49,12 @@ editing it after `prepare` has no effect. `run` refuses `--protocol`,
 - its `base_sha` is an ancestor of the current `HEAD`;
 - the target's base equals the record's `base_sha`. A repair round reviews
   base → repair, so pass `--base <record base_sha>`, or `--uncommitted` while `HEAD`
-  is still that base. The refusal message names the `--base` value to use.
+  is still that base. The refusal message names the `--base` value to use;
+- with a `--base` or `--commit` target, the working tree has no uncommitted
+  changes in scope (untracked files count unless `--tracked-only`). Those
+  targets diff commits only, so an uncommitted repair would be left out of the
+  patch. Commit the repair first, or use `--uncommitted` while `HEAD` is still
+  the record's base.
 
 The prior record's confirmed and unverified candidates, scenarios and gaps reach the
 prompt as structured fields, and validation then needs one `prior_findings` entry per
