@@ -36,3 +36,9 @@ Reply with sections 1-7 in order. Add section 8 only when the user says they pla
 8. **Constraints** — four lines, each citing a Found or Unknown item: Preserve (behaviour that must survive), Change (what is free to change), Avoid (approaches the history shows fail), Risk (what is untested or unknown).
 
 Next action example: the exact question to put to the PO.
+
+## Gotchas
+
+- **Read the MR/PR review discussion even when the commit message seems to explain the change.** Why this matters: in test runs, two of four skipped it ("commit already explains") and missed the review finding that forced the change.
+- **When the user plans to change or simplify the code, give section 8; "keep it, add a test" is not an answer.** Why this matters: in both test runs with a planned change, the answer was "keep it, add a test" with no Preserve/Change/Avoid/Risk set.
+- **Run `glab` outside the Bash sandbox, and list the MR source as unavailable until it succeeds, never as "no MR".** Why this matters: inside the sandbox `glab` fails TLS verification, which looks like a missing MR.

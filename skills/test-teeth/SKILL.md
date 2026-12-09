@@ -84,6 +84,13 @@ The manifest lives under the OS temp directory with owner-only permissions. The 
 
 Vitest 4 reporter shape is unverified; trust results on vitest 3 repos only until a vitest 4 fixture lands.
 
+## Gotchas
+
+- **Never delete a test because the sample shows `killed none`; pass `--stryker-report` and act only on `removable`.** Why this matters: on one real feature, sample-only evidence marked 97 cases removable; 45 of them were the only test killing some logic mutant, and with Stryker evidence one case was left.
+- **Before you call an integration spec's case toothless, check which file it was mapped to: the CLI mutates only the same-name sibling, not the spec's imports.** Why this matters: six flagged tests each failed on a hand mutation of an imported file.
+- **When you confirm a mutant by hand, read the failed cases in the vitest report, not the exit code.** Why this matters: vitest exits 1 with a clean report when an error is thrown outside every test, which looks like a kill and is not.
+- **Never audit a checkout that another live session or a vitest watcher is using.** Why this matters: the audit writes mutants into the working tree; another session's check on the same tree reported all 18 of its changed specs as not verified.
+
 ## Developing this skill
 
 From the skill directory, run `node --test scripts/*.test.mjs`. Set `TEST_TEETH_VITEST_ROOT` to a repo with vitest 3 installed to run the integration tests; otherwise they are skipped.

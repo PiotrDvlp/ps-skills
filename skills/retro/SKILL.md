@@ -1,6 +1,6 @@
 ---
 name: retro
-description: "Conduct a retrospective on a coding session."
+description: Use when the user asks for a retrospective on a coding session, to find changes to the agent's environment (checks, steering files, tooling) — "/retro", "also run /retro". Skip for saving one insight or gotcha as a note; use dev-journal.
 disable-model-invocation: true
 ---
 
@@ -21,6 +21,13 @@ The user has asked for a **retrospective**. You are suggesting improvements to t
 - **Information access**: look for opportunities to increase the agent's access to information. Teeing dev server logs, readonly access to third-party services. _Use when_ a crucial piece of information was not available to the agent.
 
 3. Present these candidates to the user, in order of severity.
+
+## Gotchas
+
+- **Before you propose a rule, check, hook or memory note, search the existing steering files, memory and skills for it.** Why this matters: retros proposed checks that already existed and had only not been followed; the user had to ask to verify each one.
+- **Count the commands and copy-paste rounds the human had to run as a cost of their own.** Why this matters: a nine-item retro left out the human's main pain, 23 commands typed by hand in one run, until the human added it.
+- **Before you propose a fix, check that the tool or workflow it targets is still in use.** Why this matters: a retro ranked first a fix for a tool the human had already stopped using.
+- **When a proposed check goes into a skill that calls another skill, or is called by one, trace the call chain first.** Why this matters: a proposed review step would have run twice, because the calling skill already ran it.
 
 ## Reference
 

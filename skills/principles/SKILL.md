@@ -1,6 +1,6 @@
 ---
 name: principles
-description: "The working principles behind the ps skills, one short section each. Invoke /ps:principles to load them all, or /ps:principles <name> to apply one (for example /ps:principles explain-the-number)."
+description: The working principles behind the ps skills, one short section each. Use when they should be loaded or one of them applied — "/ps:principles" loads all, "/ps:principles explain-the-number" applies one. Skip if a skill enforces the principle for the task at hand; use that skill (for example blast-radius or prove-ui).
 disable-model-invocation: true
 ---
 
@@ -189,6 +189,10 @@ Apply to every message the human reads.
 - Steps for the human are a numbered list, one action and one code block per step, with the expected output and a warning before any risky command.
 - When choosing between approaches, state the tradeoff. Skip explanations of basics the reader already knows.
 - Plain text in answers and notes: no emoji, emoticons, or decorative glyphs. Arrows and symbols a file format requires are exempt.
+
+## Gotchas
+
+- **Do not treat a loaded principle as enforced; where a section names the hook, skill or check that enforces it, run that.** Why this matters: the zero-comments rule kept failing while it lived only as text in memory notes, and held only after a hook enforced it.
 
 ## Credits
 
