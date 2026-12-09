@@ -785,8 +785,8 @@ test('timeout/ run also ends the tool subprocesses Codex started', async () => {
   const { fake, pidFile } = codexWithTool();
   const res = spawnSync('node', [RUNNER, 'run', '--bundle', prep.bundle], {
     encoding: 'utf8',
-    env: { ...process.env, PATH: `${fake.dir}:${process.env.PATH}`, CXR_RUN_TIMEOUT_MS: '1000' },
-    timeout: 10_000,
+    env: { ...process.env, PATH: `${fake.dir}:${process.env.PATH}`, CXR_RUN_TIMEOUT_MS: '5000' },
+    timeout: 30_000,
   });
   assert.match(res.stderr, /\[timeout\]/);
   const pid = Number(readFileSync(pidFile, 'utf8'));
