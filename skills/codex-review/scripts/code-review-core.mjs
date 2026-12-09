@@ -467,9 +467,14 @@ const uniqueIds = (items, kind) => {
 
 const priorLive = (previous) => (previous?.result?.candidates ?? []).filter((c) => LIVE_STATUSES.has(c.status));
 
-const priorWithSeverity = (result, previous) => {
-  const severity = new Map(priorLive(previous).map((c) => [c.id, c.severity]));
-  return result.prior_findings.map((p) => ({ ...p, severity: severity.get(p.prior_id) }));
+const classifiedPriors = (result, previous) => {
+  const byId = new Map(priorLive(previous).map((c) => [c.id, c]));
+  return result.prior_findings.map((p) => ({
+    id: p.prior_id,
+    status: p.status,
+    severity: (p.status === 'persists' && p.severity) || byId.get(p.prior_id)?.severity,
+    scenarioIds: byId.get(p.prior_id)?.scenario_ids ?? [],
+  }));
 };
 
 function checkPriorFindings(result, previous) {
@@ -535,7 +540,7 @@ export function validateSemanticsV2(result, { previous = null } = {}) {
 
   const severities = [
     ...result.candidates.filter((c) => c.status === 'confirmed').map((c) => c.severity),
-    ...priorWithSeverity(result, previous).filter((p) => p.status === 'persists').map((p) => p.severity),
+    ...classifiedPriors(result, previous).filter((p) => p.status === 'persists').map((p) => p.severity),
   ];
   const expected = severities.includes('BLOCKER') ? 'BLOCKER' : severities.includes('WARNING') ? 'NEEDS-WORK' : 'PASS';
   if (result.verdict !== expected) {
@@ -581,18 +586,22 @@ export function deriveFinalVerdict(reviewerVerdict, unreviewablePaths, unchecked
   return reviewerVerdict;
 }
 
-/** PASS capped to NEEDS-WORK by unreviewable/unchecked paths, a material gap, an unverified BLOCKER (this round's or a prior one), or a violated scenario no live candidate names; capReasons names each rule that fired. */
+/** PASS capped to NEEDS-WORK by unreviewable/unchecked paths, a material gap, an unverified BLOCKER (this round's or a prior one), or a violated scenario that no live candidate or persisting/unverified prior names; capReasons names each rule that fired. */
 export function deriveFinalVerdictV2(result, { unreviewablePaths = [], uncheckedPaths = [], previous = null } = {}) {
   if (result.verdict !== 'PASS') return { finalVerdict: result.verdict, capReasons: [] };
-  const namedByLive = new Set(result.candidates.filter((c) => LIVE_STATUSES.has(c.status)).flatMap((c) => c.scenario_ids));
+  const priors = classifiedPriors(result, previous);
+  const namedByLive = new Set([
+    ...result.candidates.filter((c) => LIVE_STATUSES.has(c.status)).flatMap((c) => c.scenario_ids),
+    ...priors.filter((p) => p.status !== 'resolved').flatMap((p) => p.scenarioIds),
+  ]);
   const capReasons = [
     ...(unreviewablePaths.length ? [`unreviewable paths: ${unreviewablePaths.join(', ')}`] : []),
     ...(uncheckedPaths.length ? [`unchecked paths: ${uncheckedPaths.join(', ')}`] : []),
     ...result.gaps.filter((g) => g.material).map((g) => `gap ${g.id} (${g.missing_premise}) is open`),
     ...result.candidates.filter((c) => c.status === 'unverified' && c.severity === 'BLOCKER')
       .map((c) => `unverified BLOCKER ${c.id}`),
-    ...priorWithSeverity(result, previous).filter((p) => p.status === 'unverified' && p.severity === 'BLOCKER')
-      .map((p) => `unverified prior BLOCKER ${p.prior_id}`),
+    ...priors.filter((p) => p.status === 'unverified' && p.severity === 'BLOCKER')
+      .map((p) => `unverified prior BLOCKER ${p.id}`),
     ...result.scenarios.filter((sc) => sc.status === 'violated' && !namedByLive.has(sc.id))
       .map((sc) => `scenario ${sc.id} violated with no live candidate`),
   ];
@@ -839,7 +848,8 @@ export function renderBodyV2(result, derived, {
   if (result.prior_findings.length || repairNote) {
     out.push('', '## Prior findings', '');
     if (repairNote) out.push(`> [!note] ${repairNote}`, '');
-    result.prior_findings.forEach((p) => out.push(`- prior ${p.prior_id} ${p.status} — ${p.evidence}`));
+    result.prior_findings.forEach((p) => out.push(
+      `- prior ${p.prior_id} ${p.status}${p.status === 'persists' && p.severity ? ` as ${p.severity}` : ''} — ${p.evidence}`));
   }
 
   pushCoverage(out, result, { unreviewable, unchecked, foreignChecked });

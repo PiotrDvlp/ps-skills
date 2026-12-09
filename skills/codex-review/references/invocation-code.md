@@ -197,11 +197,13 @@ Two fields, and they are not interchangeable:
 - `reviewer_verdict` — exactly what Codex returned, after validation. A reviewer
   whose verdict contradicts its own issue severities aborts the run.
 - `final_verdict` — derived. In v2 the reviewer verdict counts confirmed
-  candidates and, in a repair round, prior candidates classified `persists` (with
-  their prior severity). A `PASS` is also capped at `NEEDS-WORK` by a gap with
+  candidates and, in a repair round, prior candidates classified `persists` (at
+  the `severity` their `prior_findings` entry gives, or their prior severity
+  when it is `null`). A `PASS` is also capped at `NEEDS-WORK` by a gap with
   `material: true`, an unverified BLOCKER, a prior BLOCKER classified
   `unverified`, or a `violated` scenario that no confirmed or unverified
-  candidate names; `record.derived.cap_reasons` names
+  candidate, and no prior candidate classified `persists` or `unverified`,
+  names; `record.derived.cap_reasons` names
   each rule that fired. If any path changed with no reviewable line content
   (binary, submodule) and the reviewer said `PASS`, this is `NEEDS-WORK`, so a
   `PASS` never overstates coverage.

@@ -77,8 +77,9 @@ Work through these in order.
    effects. Record the ordered `path:line` trace in `evidence` for scenarios that
    hold, not only for failures. A scenario is `holds`, `violated`, or `open` when
    the trace cannot be completed. A `violated` scenario needs a `confirmed` or
-   `unverified` candidate of this round that names it in `scenario_ids`; the
-   runner caps a `PASS` at `NEEDS-WORK` when none does.
+   `unverified` candidate of this round that names it in `scenario_ids`, or, in
+   a repair round, a prior candidate classified `persists` or `unverified` that
+   names it; the runner caps a `PASS` at `NEEDS-WORK` when none does.
 4. **Discover candidates, then verify each one in a separate pass.** For every
    candidate check: is it reachable from a real entry point; where does the
    expected behaviour come from; is it introduced by this change; is it defeated
@@ -151,8 +152,9 @@ linter or formatter owns. Do not restate what the change does.
 
 Derive it mechanically from the severities of the **confirmed** candidates and,
 in a repair round, of the prior candidates you classify `persists` (each counts
-with its severity from the prior record) — these must agree, and a run whose
-verdict contradicts them is rejected:
+with its `severity` in `prior_findings`, or its severity from the prior record
+when that is `null`) — these must agree, and a run whose verdict contradicts
+them is rejected:
 
 - **BLOCKER** — at least one confirmed or persisting BLOCKER.
 - **NEEDS-WORK** — no BLOCKER, at least one confirmed or persisting WARNING.
@@ -162,8 +164,8 @@ Unverified and refuted candidates, and `resolved` or `unverified` prior
 findings, do not move the verdict. The runner itself caps a `PASS` at
 `NEEDS-WORK` when a gap is `material`, an unverified candidate is rated BLOCKER,
 a prior BLOCKER is classified `unverified`, or a `violated` scenario is named by
-no confirmed or unverified candidate, so rate them honestly rather than to steer
-the verdict.
+no live candidate (see task 3), so rate them honestly rather than to steer the
+verdict.
 
 `PASS` with no confirmed candidates is valid for a clean change, but only after
 you have checked every changed file (see Coverage). Report every defect you can
@@ -211,12 +213,16 @@ For each prior `confirmed` or `unverified` candidate:
 - Check the new effects the repair itself introduces: changed ordering, new
   early returns, swallowed errors, altered contracts for other callers.
 - Re-run each prior scenario against the repaired code and report it again in
-  `scenarios` with its new status.
+  `scenarios` under its prior id, with its new status. Give new scenarios ids
+  the prior record does not use. A `violated` scenario that a prior candidate
+  you classify `persists` or `unverified` names needs no new candidate.
 
 `prior_findings` holds exactly one entry per prior `confirmed` or `unverified`
 candidate: `prior_id` is its id, `status` is `resolved`, `persists` or
-`unverified`, and `evidence` names the trace. A run that leaves one out or adds
-an unknown id is rejected. Without a prior record, `prior_findings` is `[]`.
+`unverified`, `severity` is the severity a `persists` finding has now (`null`
+keeps its prior severity; always `null` for `resolved` and `unverified`), and
+`evidence` names the trace. A run that leaves one out or adds an unknown id is
+rejected. Without a prior record, `prior_findings` is `[]`.
 
 ## Limits
 

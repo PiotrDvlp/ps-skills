@@ -12,7 +12,7 @@ import {
   validateModel, resolveModelFromOutput, ReviewError, PROTOCOL_VERSION,
   ALLOWED_MODELS, DEFAULT_MODEL,
   findUncheckedPaths, findForeignChecked, readRunDepth,
-  PROTOCOLS, validateSemanticsV2, deriveFinalVerdictV2, findUnanchoredCandidates, targetShas,
+  PROTOCOLS, validateSemanticsV2, deriveFinalVerdictV2, findUnanchoredCandidates, targetShas, renderBodyV2,
   checkPrevious, RECORD_VERSION,
 } from './code-review-core.mjs';
 import { makeRepo, write, commitAll } from './test-helpers.mjs';
@@ -1063,7 +1063,7 @@ const priorWith = (severity, status = 'confirmed') => ({
   protocol: 'v2',
   result: v2Result({ candidates: [candidate({ severity, status, missing_evidence: status === 'confirmed' ? null : 'x' })] }),
 });
-const priorSays = (status) => [{ prior_id: 'C1', status, evidence: 'a.js:1' }];
+const priorSays = (status, severity = null) => [{ prior_id: 'C1', status, severity, evidence: 'a.js:1' }];
 
 test('previous/ a persisting prior BLOCKER makes the expected verdict BLOCKER', () => {
   const previous = priorWith('BLOCKER');
@@ -1094,6 +1094,40 @@ test('previous/ an unverified prior BLOCKER caps PASS', () => {
     { finalVerdict: 'PASS', capReasons: [] });
   assert.deepEqual(deriveFinalVerdictV2(v2Result({ prior_findings: priorSays('resolved') }), { previous: priorWith('BLOCKER') }),
     { finalVerdict: 'PASS', capReasons: [] });
+});
+
+test('previous/ a persisting prior counts with the severity the repair left it at', () => {
+  const previous = priorWith('BLOCKER');
+  const lowered = v2Result({
+    verdict: 'NEEDS-WORK', candidates: [candidate({ id: 'C2', severity: 'WARNING' })],
+    prior_findings: priorSays('persists', 'WARNING'),
+  });
+  assert.equal(validateSemanticsV2(lowered, { previous }), lowered);
+  assert.match(renderBodyV2(lowered, { finalVerdict: 'NEEDS-WORK', capReasons: [] }, { unreviewable: [], unchecked: [] }),
+    /- prior C1 persists as WARNING — a\.js:1/);
+  assert.throws(() => validateSemanticsV2({ ...lowered, prior_findings: priorSays('persists', null) }, { previous }),
+    (e) => e.code === 'verdict_mismatch' && /expected BLOCKER/.test(e.message));
+  assert.equal(validateAgainstSchema(lowered, SCHEMA_V2), lowered);
+  assert.throws(() => validateAgainstSchema(v2Result({ prior_findings: priorSays('persists', 'LOW') }), SCHEMA_V2),
+    (e) => e.code === 'schema_violation' && /severity/.test(e.message));
+  assert.throws(() => validateAgainstSchema(v2Result({ prior_findings: [{ prior_id: 'C1', status: 'resolved', evidence: 'x' }] }), SCHEMA_V2),
+    (e) => e.code === 'schema_violation' && /severity/.test(e.message));
+});
+
+test('previous/ a violated scenario named by a persisting or unverified prior does not cap PASS', () => {
+  const previous = {
+    protocol: 'v2',
+    result: v2Result({ candidates: [candidate({ severity: 'SUGGESTION', scenario_ids: ['S1'] })] }),
+  };
+  const scenarios = [scenario({ id: 'S1', status: 'violated' })];
+  for (const status of ['persists', 'unverified']) {
+    const result = v2Result({ scenarios, prior_findings: priorSays(status) });
+    validateSemanticsV2(result, { previous });
+    assert.deepEqual(deriveFinalVerdictV2(result, { previous }), { finalVerdict: 'PASS', capReasons: [] }, status);
+  }
+  const resolved = v2Result({ scenarios, prior_findings: priorSays('resolved') });
+  assert.deepEqual(deriveFinalVerdictV2(resolved, { previous }),
+    { finalVerdict: 'NEEDS-WORK', capReasons: ['scenario S1 violated with no live candidate'] });
 });
 
 function repairRepo() {

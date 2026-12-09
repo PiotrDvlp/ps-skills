@@ -302,7 +302,7 @@ function firstRound(r, target = ['--commit', 'HEAD'], json = priorResult()) {
 }
 
 const repairResult = (priorFindings) => goodResultV2({ prior_findings: priorFindings });
-const resolvedC1 = [{ prior_id: 'C1', status: 'resolved', evidence: 'a.txt:1 now guards the null' }];
+const resolvedC1 = [{ prior_id: 'C1', status: 'resolved', severity: null, evidence: 'a.txt:1 now guards the null' }];
 
 test('repair/ valid previous record reaches the prompt', () => {
   const r = committedRepo();
@@ -452,7 +452,7 @@ test('repair/ an unverified prior BLOCKER caps a repair PASS in the note', () =>
   write(r.dir, 'a.txt', 'v3\n');
   commitAll(r.g, 'repair');
   const prep = JSON.parse(runner('prepare', ['--base', prior.baseSha, '--previous', prior.path, '--repo', r.dir]).stdout);
-  const fake = makeFakeCodex({ json: repairResult([{ prior_id: 'C1', status: 'unverified', evidence: 'needs prod config' }]) });
+  const fake = makeFakeCodex({ json: repairResult([{ prior_id: 'C1', status: 'unverified', severity: null, evidence: 'needs prod config' }]) });
   const res = runner('run', ['--bundle', prep.bundle], { fakeDir: fake.dir });
   assert.equal(res.status, 0, res.stderr);
   const out = JSON.parse(res.stdout);

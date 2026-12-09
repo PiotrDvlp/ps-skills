@@ -136,12 +136,16 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["prior_id", "status", "evidence"],
+        "required": ["prior_id", "status", "severity", "evidence"],
         "properties": {
           "prior_id": { "type": "string" },
           "status": {
             "type": "string",
             "enum": ["resolved", "persists", "unverified"]
+          },
+          "severity": {
+            "type": ["string", "null"],
+            "enum": ["BLOCKER", "WARNING", "SUGGESTION", null]
           },
           "evidence": { "type": "string" }
         }
