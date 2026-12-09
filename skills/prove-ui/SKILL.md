@@ -64,7 +64,7 @@ gitignored `.claude/` dies with the worktree (2026-10-19), so checks go in `$PRO
    An `observe` needs different baseline and candidate values (`NOT_DISTINCT` otherwise); a
    value that must hold in both phases is a `precondition`. Assert the state a precondition
    names (market, shop, login) from the rendered app, not from the URL.
-   Prefer computed style, geometry, ARIA state or text over pixels.
+   Prefer computed style, geometry, ARIA state or text over pixels, except for visibility and paint order (see Gotchas).
    To match a GraphQL request, use `isGraphqlOperation(request, '<OperationName>')` from the
    same `lib/proof.mjs`, never a substring of the URL or body: a dev server's GET for a module
    named after the operation matches a substring too. A check about requests asserts the
@@ -84,28 +84,12 @@ the root of the checkout being proven.
 
 ## Reading results
 
-| Result | Meaning | Next |
-|---|---|---|
-| `BROWSER_CRASHED`, `BROWSER_TIMEOUT`, `BROWSER_SERVER_FAILED`, `BROWSER_PORT_BUSY` | infrastructure | doctor, then rerun; never a behaviour result |
-| `BROWSER_SCRIPT_FAILED` | the check threw | read the phase manifest's `outcome`; no manifest means the check script itself errored (selector, timeout, syntax) |
-| `DISTRO_NOT_IGNORED` | `.distro/` is not gitignored in this repo | ignore it first; manifests would otherwise change the tree fingerprint |
-| `BASELINE_MISSING`, `CANDIDATE_MISSING` | a phase never wrote a manifest | run that phase |
-| `MANIFEST_INVALID` | a manifest is unreadable or incomplete | rerun that phase; never edit manifests |
-| `EVIDENCE_ROOT_INVALID` | `PROVE_UI_EVIDENCE_ROOT` is missing or not inside a git repo | pass the fix checkout's absolute path |
-| `BASELINE_DIRTY` | the base checkout had uncommitted or untracked files when the baseline ran | rebuild the base checkout clean, rerun the baseline |
-| `BASELINE_NOT_ANCESTOR` | the baseline commit is not an ancestor of the candidate commit | use `git merge-base` of the fix branch and its target as the base ref |
-| `CHECK_MISSING` | wrong check path | pass the path to `$PROJECT/checks/<id>.mjs` |
-| `NOT_A_REPO` | the harness or `attest` ran outside a checkout | run it from the checkout root |
-| `PRECONDITION_UNMET` | wrong state, data or route | fix the setup, not the code |
-| `BEHAVIOR_MISMATCH` (candidate) | the change does not do what the check declares | fix the code |
-| `CRITERION_CHANGED` | check edited after the baseline | rerun both phases from the base code |
-| `TREE_UNCHANGED` | both phases ran on the same code | the edit did not reach the tree |
-| `CANDIDATE_STALE` | code changed after the candidate run | rerun the candidate, then `attest` |
+Look up every result code, its meaning and the next step in `references/results.md`.
 
 ## Verify an existing fix
 
-The fix is already committed on a branch (finished ticket, open MR). Never overwrite the fix
-checkout's files to get the old code; build a throwaway base checkout instead.
+The fix is already committed on a branch (finished ticket, open MR). The old code comes from a
+throwaway base checkout (see Gotchas).
 
 1. Fix checkout: the branch's worktree, clean (`git status --porcelain` empty) and runnable
    (dependencies installed). None exists: stop and report; setting one up is the user's call.
@@ -148,6 +132,11 @@ Never call that `verified in-browser`.
 
 - Do not report a skipped entry point as verified through a different path.
 - Never kill a process you did not start. Evidence under `.distro/` stays local.
-- Exploration and diagnostic scripts go to `$TMPDIR`, never into the checkout: the repo lint
-  scans `.distro/`, and five stray `.distro/explore/*.mjs` files failed `npm run lint` (2026-10-16).
 - A feature file that was never driven is a draft; mark it so.
+
+## Gotchas
+
+- **To prove that something is visible (a focus ring, an overlap), compare pixels, not computed style; put the pixel band across the element edge and wait for images to load.** Why this matters: a check on `outlineOffset === '-2px'` passed while a positioned child hid one side of the ring, a band fully outside the box missed a visible ring by one pixel, and a tile with no image loaded passed falsely.
+- **After a client-side navigation in a check, wait until the old page's own DOM is gone, not only until the URL changes.** Why this matters: the URL changes before the old page unmounts; a check that moved on too early gave a false `BEHAVIOR_MISMATCH` on a working fix.
+- **Get the old code from a throwaway base checkout; never restore files inside the fix checkout.** Why this matters: `git restore --source=<base>` in the fix worktree was blocked as irreversible local destruction, and the user had to run the commands by hand.
+- **Put exploration and diagnostic scripts in `$TMPDIR`, never in the checkout.** Why this matters: the repo lint scans `.distro/`, and five stray `.distro/explore/*.mjs` files failed `npm run lint`.

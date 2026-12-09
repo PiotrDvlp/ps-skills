@@ -1,6 +1,6 @@
 ---
 name: blast-radius
-description: "Use when asked for the blast radius of a change, what a diff, commit or MR could break elsewhere, or whether a refactor is really behaviour-preserving, especially before merging changes to analytics/dataLayer payloads, GraphQL fields, shared types, stores or build config."
+description: Use when asked for the blast radius of a change, what a diff, commit or MR could break elsewhere, or whether a refactor is really behaviour-preserving, especially before merging changes to analytics/dataLayer payloads, GraphQL fields, shared types, stores or build config — "what is the blast radius of this task", "what could this break somewhere else", "is this refactor really behaviour-preserving". Skip if the user wants a defect review of the diff (use codex-review) or why existing code is the way it is (use why).
 ---
 
 # Blast radius
@@ -33,3 +33,9 @@ Rung 4 is the target. Rung 5 when the fact is about runtime, DOM or build output
 | Consumed outside the repo (GTM, GA4 reports, backend) | Cannot be proven locally. Prove the payload is byte-identical (row 1) or mark the consumer `UNKNOWN` and name the owner question. |
 
 Proof runs only in `$TMPDIR` copies; product code is never edited to make a point.
+
+## Gotchas
+
+- **Name the one fact the change is safe because of, and prove it by running code.** Why this matters: in four runs without this skill, every run traced callers and listed risks, and none proved that fact; one only asserted "GTM sees the same payload".
+- **Do not count a green existing suite as the proof unless one of its tests exercises the fact.** Why this matters: a run took a passing suite as proof while its tests read `.name` and production code reads `__name`.
+- **For a build-time fact, compile the commit under review with production settings and grep the output.** Why this matters: runs that only read the compiler source called the fact "a risk in principle" and never proved it, and one cited a production build made from a different checkout.

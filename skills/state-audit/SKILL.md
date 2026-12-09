@@ -203,3 +203,10 @@ After a build, `recheck F###` records the fix revision and the regression eviden
 owner or a CI run produced, and the row's note says where it is (see `references/recheck.md`). `resolved` needs both, on a revision contained in
 `target_branch`. "Fixed on a branch" and "verified on the target branch" are separate
 observations.
+
+## Gotchas
+
+- **Give an invariant the basis `product requirement` only with a cited source (ticket, spec or plan line); without one it is an `investigator assumption` and needs the owner.** Why this matters: two fix packets labelled unsourced invariants `product requirement`, skipped the owner gate, and a review flagged them.
+- **In a recheck, search for the locator's writers at their new paths; deleted or moved files never make a finding `absent`.** Why this matters: a refactor deleted four of the nine files a machine description cited, and the defect was still there.
+- **Quote `"${REV}:path"` in every `git show` and `git grep`, ad-hoc commands included.** Why this matters: in zsh an unquoted `$REV:src/...` is read as the `:s` history modifier and the path breaks.
+- **Write the activity-log entry only for runs saved under the notes root.** Why this matters: runs saved with `--out` were logged once, leaving four log entries whose links pointed nowhere.

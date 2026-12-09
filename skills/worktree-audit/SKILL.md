@@ -33,3 +33,10 @@ fetch is when it matters.
   local evidence lives in it (for example a `.distro/` directory under the worktree).
 - A repo may ship its own worktree helper with a removal preview; when that preview checks
   `_develop` twins against a ref you pass, pass `origin/develop` for them.
+
+## Gotchas
+
+- **Run the `--mr` form as one bare Bash call: no `cd`, `;`, `&&`, pipe or subshell.** Why this matters: `sandbox.excludedCommands` matches only the top-level command, so in a compound line the child `glab` still runs sandboxed and fails TLS.
+- **Read `mr: unavailable` as unknown, never as "no MR"; such a worktree is not a cleanup candidate.** Why this matters: a failed `glab` once showed as `none`, so a branch with an MR could pass as a cleanup candidate.
+- **When you hand over `git worktree remove` commands, say to run them outside the sandbox, and after a failed batch look for folders that `git worktree list` no longer shows.** Why this matters: a sandboxed remove unregisters the worktree but leaves its folder; one cleanup from this table left 36 orphan folders out of 73 removals.
+- **Before the first edit in an existing worktree, run with `--mr`; a merged MR means start a fresh branch.** Why this matters: commits were made on a branch whose MR was already merged, and the problem showed only at the push step.
