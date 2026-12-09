@@ -196,9 +196,11 @@ Two fields, and they are not interchangeable:
 
 - `reviewer_verdict` — exactly what Codex returned, after validation. A reviewer
   whose verdict contradicts its own issue severities aborts the run.
-- `final_verdict` — derived. In v2 the reviewer verdict counts only confirmed
-  candidates, and a `PASS` is also capped at `NEEDS-WORK` by a gap with
-  `material: true` or an unverified BLOCKER; `record.derived.cap_reasons` names
+- `final_verdict` — derived. In v2 the reviewer verdict counts confirmed
+  candidates and, in a repair round, prior candidates classified `persists` (with
+  their prior severity). A `PASS` is also capped at `NEEDS-WORK` by a gap with
+  `material: true`, an unverified BLOCKER, or a prior BLOCKER classified
+  `unverified`; `record.derived.cap_reasons` names
   each rule that fired. If any path changed with no reviewable line content
   (binary, submodule) and the reviewer said `PASS`, this is `NEEDS-WORK`, so a
   `PASS` never overstates coverage.
@@ -237,7 +239,7 @@ All abort with a distinct code, write nothing, and never retry:
 | `missing_evidence` | an `unverified` or `refuted` candidate has no `missing_evidence` (for `refuted`, the refutation reason) |
 | `ungapped` | an `open` scenario or an `unverified` candidate is named by no gap |
 | `prior_findings_mismatch` | a repair round lacks a `prior_findings` entry for a prior confirmed or unverified candidate, or has one for an unknown id |
-| `verdict_mismatch` | the verdict disagrees with the confirmed candidates' severities |
+| `verdict_mismatch` | the verdict disagrees with the severities of the confirmed candidates and the persisting prior candidates |
 | `too_many_issues` | more than 10 confirmed plus unverified candidates |
 
 `codex_failed` (for example "Selected model is at capacity") and `timeout` (Codex

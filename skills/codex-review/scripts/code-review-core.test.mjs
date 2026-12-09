@@ -1038,6 +1038,43 @@ test('previous/ repeated prior_id is rejected', () => {
     (e) => e instanceof ReviewError && e.code === 'prior_findings_mismatch' && /C1/.test(e.message));
 });
 
+const priorWith = (severity, status = 'confirmed') => ({
+  protocol: 'v2',
+  result: v2Result({ candidates: [candidate({ severity, status, missing_evidence: status === 'confirmed' ? null : 'x' })] }),
+});
+const priorSays = (status) => [{ prior_id: 'C1', status, evidence: 'a.js:1' }];
+
+test('previous/ a persisting prior BLOCKER makes the expected verdict BLOCKER', () => {
+  const previous = priorWith('BLOCKER');
+  assert.throws(() => validateSemanticsV2(v2Result({ prior_findings: priorSays('persists') }), { previous }),
+    (e) => e instanceof ReviewError && e.code === 'verdict_mismatch' && /expected BLOCKER/.test(e.message));
+  const blocked = v2Result({ verdict: 'BLOCKER', prior_findings: priorSays('persists') });
+  assert.equal(validateSemanticsV2(blocked, { previous }), blocked);
+  const resolved = v2Result({ prior_findings: priorSays('resolved') });
+  assert.equal(validateSemanticsV2(resolved, { previous }), resolved);
+});
+
+test('previous/ a persisting prior WARNING makes the expected verdict at least NEEDS-WORK', () => {
+  const previous = priorWith('WARNING', 'unverified');
+  assert.throws(() => validateSemanticsV2(v2Result({ prior_findings: priorSays('persists') }), { previous }),
+    (e) => e.code === 'verdict_mismatch' && /expected NEEDS-WORK/.test(e.message));
+  const worse = v2Result({
+    verdict: 'BLOCKER', candidates: [candidate({ id: 'C2', severity: 'BLOCKER' })], prior_findings: priorSays('persists'),
+  });
+  assert.equal(validateSemanticsV2(worse, { previous }), worse);
+});
+
+test('previous/ an unverified prior BLOCKER caps PASS', () => {
+  const result = v2Result({ prior_findings: priorSays('unverified') });
+  validateSemanticsV2(result, { previous: priorWith('BLOCKER') });
+  assert.deepEqual(deriveFinalVerdictV2(result, { previous: priorWith('BLOCKER') }),
+    { finalVerdict: 'NEEDS-WORK', capReasons: ['unverified prior BLOCKER C1'] });
+  assert.deepEqual(deriveFinalVerdictV2(result, { previous: priorWith('WARNING') }),
+    { finalVerdict: 'PASS', capReasons: [] });
+  assert.deepEqual(deriveFinalVerdictV2(v2Result({ prior_findings: priorSays('resolved') }), { previous: priorWith('BLOCKER') }),
+    { finalVerdict: 'PASS', capReasons: [] });
+});
+
 function repairRepo() {
   const r = makeRepo();
   write(r.dir, 'a.js', 'v1\n');

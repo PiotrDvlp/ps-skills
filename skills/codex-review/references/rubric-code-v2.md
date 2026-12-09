@@ -147,16 +147,20 @@ linter or formatter owns. Do not restate what the change does.
 
 ## Verdict
 
-Derive it mechanically from the severities of the **confirmed** candidates only —
-these must agree, and a run whose verdict contradicts them is rejected:
+Derive it mechanically from the severities of the **confirmed** candidates and,
+in a repair round, of the prior candidates you classify `persists` (each counts
+with its severity from the prior record) — these must agree, and a run whose
+verdict contradicts them is rejected:
 
-- **BLOCKER** — at least one confirmed BLOCKER.
-- **NEEDS-WORK** — no confirmed BLOCKER, at least one confirmed WARNING.
-- **PASS** — only confirmed SUGGESTIONs, or no confirmed candidates.
+- **BLOCKER** — at least one confirmed or persisting BLOCKER.
+- **NEEDS-WORK** — no BLOCKER, at least one confirmed or persisting WARNING.
+- **PASS** — only SUGGESTIONs, or no confirmed or persisting candidates.
 
-Unverified and refuted candidates do not move the verdict. The runner itself caps
-a `PASS` at `NEEDS-WORK` when a gap is `material` or an unverified candidate is
-rated BLOCKER, so rate them honestly rather than to steer the verdict.
+Unverified and refuted candidates, and `resolved` or `unverified` prior
+findings, do not move the verdict. The runner itself caps a `PASS` at
+`NEEDS-WORK` when a gap is `material`, an unverified candidate is rated BLOCKER,
+or a prior BLOCKER is classified `unverified`, so rate them honestly rather than
+to steer the verdict.
 
 `PASS` with no confirmed candidates is valid for a clean change, but only after
 you have checked every changed file (see Coverage). Report every defect you can

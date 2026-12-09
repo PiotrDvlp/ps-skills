@@ -394,7 +394,7 @@ async function cmdRun(args) {
     let finalVerdict, capReasons, body, unanchoredRefs, issueCount;
     if (protocol === 'v2') {
       ({ finalVerdict, capReasons } = deriveFinalVerdictV2(parsed, {
-        unreviewablePaths: manifest.unreviewable_paths, uncheckedPaths: unchecked,
+        unreviewablePaths: manifest.unreviewable_paths, uncheckedPaths: unchecked, previous,
       }));
       body = renderBodyV2(parsed, { finalVerdict, capReasons }, {
         ...coverage, repairNote: previous && !manifest.previous_candidate_sha ? REPAIR_NOTE : null,

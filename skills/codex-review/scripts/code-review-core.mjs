@@ -465,9 +465,15 @@ const uniqueIds = (items, kind) => {
   return ids;
 };
 
+const priorLive = (previous) => (previous?.result?.candidates ?? []).filter((c) => LIVE_STATUSES.has(c.status));
+
+const priorWithSeverity = (result, previous) => {
+  const severity = new Map(priorLive(previous).map((c) => [c.id, c.severity]));
+  return result.prior_findings.map((p) => ({ ...p, severity: severity.get(p.prior_id) }));
+};
+
 function checkPriorFindings(result, previous) {
-  const expected = new Set((previous?.result?.candidates ?? [])
-    .filter((c) => LIVE_STATUSES.has(c.status)).map((c) => c.id));
+  const expected = new Set(priorLive(previous).map((c) => c.id));
   const seen = new Set();
   for (const { prior_id: id } of result.prior_findings) {
     if (!expected.has(id) || seen.has(id)) {
@@ -525,14 +531,17 @@ export function validateSemanticsV2(result, { previous = null } = {}) {
   ];
   if (ungapped.length) throw new ReviewError('ungapped', `no gap names ${ungapped.join(', ')}`);
 
-  const confirmed = (s) => result.candidates.some((c) => c.status === 'confirmed' && c.severity === s);
-  const expected = confirmed('BLOCKER') ? 'BLOCKER' : confirmed('WARNING') ? 'NEEDS-WORK' : 'PASS';
+  checkPriorFindings(result, previous);
+
+  const severities = [
+    ...result.candidates.filter((c) => c.status === 'confirmed').map((c) => c.severity),
+    ...priorWithSeverity(result, previous).filter((p) => p.status === 'persists').map((p) => p.severity),
+  ];
+  const expected = severities.includes('BLOCKER') ? 'BLOCKER' : severities.includes('WARNING') ? 'NEEDS-WORK' : 'PASS';
   if (result.verdict !== expected) {
     throw new ReviewError('verdict_mismatch',
-      `verdict ${result.verdict} contradicts confirmed severities (expected ${expected})`);
+      `verdict ${result.verdict} contradicts confirmed and persisting prior severities (expected ${expected})`);
   }
-
-  checkPriorFindings(result, previous);
   return result;
 }
 
@@ -572,8 +581,8 @@ export function deriveFinalVerdict(reviewerVerdict, unreviewablePaths, unchecked
   return reviewerVerdict;
 }
 
-/** PASS capped to NEEDS-WORK by unreviewable/unchecked paths, a material gap, or an unverified BLOCKER; capReasons names each rule that fired. */
-export function deriveFinalVerdictV2(result, { unreviewablePaths = [], uncheckedPaths = [] } = {}) {
+/** PASS capped to NEEDS-WORK by unreviewable/unchecked paths, a material gap, or an unverified BLOCKER (this round's or a prior one); capReasons names each rule that fired. */
+export function deriveFinalVerdictV2(result, { unreviewablePaths = [], uncheckedPaths = [], previous = null } = {}) {
   if (result.verdict !== 'PASS') return { finalVerdict: result.verdict, capReasons: [] };
   const capReasons = [
     ...(unreviewablePaths.length ? [`unreviewable paths: ${unreviewablePaths.join(', ')}`] : []),
@@ -581,6 +590,8 @@ export function deriveFinalVerdictV2(result, { unreviewablePaths = [], unchecked
     ...result.gaps.filter((g) => g.material).map((g) => `gap ${g.id} (${g.missing_premise}) is open`),
     ...result.candidates.filter((c) => c.status === 'unverified' && c.severity === 'BLOCKER')
       .map((c) => `unverified BLOCKER ${c.id}`),
+    ...priorWithSeverity(result, previous).filter((p) => p.status === 'unverified' && p.severity === 'BLOCKER')
+      .map((p) => `unverified prior BLOCKER ${p.prior_id}`),
   ];
   return { finalVerdict: capReasons.length ? 'NEEDS-WORK' : 'PASS', capReasons };
 }
@@ -634,7 +645,7 @@ export function makeDelimiter(patch) {
 }
 
 const priorBlock = (previous) => JSON.stringify({
-  candidates: (previous.result?.candidates ?? []).filter((c) => LIVE_STATUSES.has(c.status)),
+  candidates: priorLive(previous),
   scenarios: previous.result?.scenarios ?? [],
   gaps: previous.result?.gaps ?? [],
 }, null, 2);

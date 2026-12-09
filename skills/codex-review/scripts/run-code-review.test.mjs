@@ -288,9 +288,9 @@ function committedRepo() {
 }
 
 /** Reviews the target (HEAD by default) as a first round and saves its record outside the repo. */
-function firstRound(r, target = ['--commit', 'HEAD']) {
+function firstRound(r, target = ['--commit', 'HEAD'], json = priorResult()) {
   const prep = JSON.parse(runner('prepare', [...target, '--repo', r.dir]).stdout);
-  const fake = makeFakeCodex({ json: priorResult() });
+  const fake = makeFakeCodex({ json });
   const res = runner('run', ['--bundle', prep.bundle], { fakeDir: fake.dir });
   fake.cleanup();
   assert.equal(res.status, 0, res.stderr);
@@ -442,6 +442,22 @@ test('repair/ changed previous copy in the bundle aborts', () => {
   assert.notEqual(res.status, 0);
   assert.match(res.stderr, /\[bundle_tampered\]/);
   assert.equal(existsSync(argvLog), false, 'codex must not be spawned');
+  fake.cleanup(); prior.cleanup(); r.cleanup();
+});
+
+test('repair/ an unverified prior BLOCKER caps a repair PASS in the note', () => {
+  const r = committedRepo();
+  const blocker = goodResultV2({ verdict: 'BLOCKER', candidates: [candidate({ severity: 'BLOCKER' })] });
+  const prior = firstRound(r, ['--commit', 'HEAD'], blocker);
+  write(r.dir, 'a.txt', 'v3\n');
+  commitAll(r.g, 'repair');
+  const prep = JSON.parse(runner('prepare', ['--base', prior.baseSha, '--previous', prior.path, '--repo', r.dir]).stdout);
+  const fake = makeFakeCodex({ json: repairResult([{ prior_id: 'C1', status: 'unverified', evidence: 'needs prod config' }]) });
+  const res = runner('run', ['--bundle', prep.bundle], { fakeDir: fake.dir });
+  assert.equal(res.status, 0, res.stderr);
+  const out = JSON.parse(res.stdout);
+  assert.equal(out.final_verdict, 'NEEDS-WORK');
+  assert.deepEqual(out.record.derived.cap_reasons, ['unverified prior BLOCKER C1']);
   fake.cleanup(); prior.cleanup(); r.cleanup();
 });
 
