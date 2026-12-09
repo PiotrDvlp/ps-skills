@@ -241,7 +241,8 @@ All abort with a distinct code, write nothing, and never retry:
 | `too_many_issues` | more than 10 confirmed plus unverified candidates |
 
 `codex_failed` (for example "Selected model is at capacity") and `timeout` (Codex
-ran past 900 s and was killed; env `CXR_RUN_TIMEOUT_MS` overrides) keep the bundle and
+ran past 900 s and was killed with its process group, so the tool subprocesses it
+started end too; env `CXR_RUN_TIMEOUT_MS` overrides) keep the bundle and
 print `retained for a retry`: rerun `run --bundle <same dir>`, with `--model` to
 switch models. Every other code deletes the bundle, so the next attempt starts
 with `prepare`.

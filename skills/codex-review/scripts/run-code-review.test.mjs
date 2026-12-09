@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import {
   existsSync, readFileSync, writeFileSync, mkdirSync, rmSync, mkdtempSync, statSync, readdirSync,
   utimesSync, chmodSync,
@@ -744,6 +744,61 @@ test('timeout/ run ends a Codex child that never exits', () => {
   assert.equal(existsSync(prep.bundle), true, 'a timed-out run keeps the bundle');
   assert.equal(existsSync(join(prep.bundle, 'codex.stderr.log')), true, 'the bundle keeps Codex diagnostics');
   rmSync(prep.bundle, { recursive: true, force: true });
+  fake.cleanup(); r.cleanup();
+});
+
+const alive = (pid) => {
+  try { process.kill(pid, 0); return true; } catch { return false; }
+};
+
+async function gone(pid) {
+  for (let i = 0; i < 40 && alive(pid); i++) await new Promise((res) => setTimeout(res, 50));
+  return !alive(pid);
+}
+
+/** A fake Codex that starts a tool subprocess, records its pid and waits on it. */
+function codexWithTool() {
+  const pidFile = join(mkdtempSync(join(tmpdir(), 'cxr-pid-')), 'tool.pid');
+  const fake = makeFakeCodex({ json: goodResult(), mutate: `sleep 30 & echo $! > ${JSON.stringify(pidFile)}; wait` });
+  return { fake, pidFile };
+}
+
+test('timeout/ run also ends the tool subprocesses Codex started', async () => {
+  const r = dirtyRepo();
+  const prep = JSON.parse(runner('prepare', ['--uncommitted', '--protocol', 'v1', '--repo', r.dir]).stdout);
+  const { fake, pidFile } = codexWithTool();
+  const res = spawnSync('node', [RUNNER, 'run', '--bundle', prep.bundle], {
+    encoding: 'utf8',
+    env: { ...process.env, PATH: `${fake.dir}:${process.env.PATH}`, CXR_RUN_TIMEOUT_MS: '1000' },
+    timeout: 10_000,
+  });
+  assert.match(res.stderr, /\[timeout\]/);
+  const pid = Number(readFileSync(pidFile, 'utf8'));
+  const ended = await gone(pid);
+  if (!ended) process.kill(pid, 'SIGKILL');
+  assert.ok(ended, `tool subprocess ${pid} outlived the timeout`);
+  rmSync(prep.bundle, { recursive: true, force: true });
+  fake.cleanup(); r.cleanup();
+});
+
+test('signal/ SIGTERM to run ends Codex and its tool subprocesses', async () => {
+  const r = dirtyRepo();
+  const prep = JSON.parse(runner('prepare', ['--uncommitted', '--protocol', 'v1', '--repo', r.dir]).stdout);
+  const { fake, pidFile } = codexWithTool();
+  const child = spawn('node', [RUNNER, 'run', '--bundle', prep.bundle], {
+    env: { ...process.env, PATH: `${fake.dir}:${process.env.PATH}` }, stdio: 'ignore',
+  });
+  for (let i = 0; i < 100 && !(existsSync(pidFile) && readFileSync(pidFile, 'utf8').trim()); i++) {
+    await new Promise((res) => setTimeout(res, 50));
+  }
+  const pid = Number(readFileSync(pidFile, 'utf8'));
+  const closed = new Promise((res) => child.on('close', res));
+  child.kill('SIGTERM');
+  assert.equal(await closed, 130);
+  const ended = await gone(pid);
+  if (!ended) process.kill(pid, 'SIGKILL');
+  assert.ok(ended, `tool subprocess ${pid} outlived the runner`);
+  assert.equal(existsSync(prep.bundle), false, 'the signal handler still removes the bundle');
   fake.cleanup(); r.cleanup();
 });
 

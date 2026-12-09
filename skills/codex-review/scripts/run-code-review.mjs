@@ -248,7 +248,11 @@ async function cmdRun(args) {
   }
 
   const cleanup = () => { if (!args.keep) rmSync(bundle, { recursive: true, force: true }); };
-  const onSignal = () => { cleanup(); process.exit(130); };
+  let child = null;
+  const killCodex = () => {
+    try { if (child?.pid) process.kill(-child.pid, 'SIGKILL'); } catch {}
+  };
+  const onSignal = () => { killCodex(); cleanup(); process.exit(130); };
   process.on('SIGINT', onSignal);
   process.on('SIGTERM', onSignal);
 
@@ -321,7 +325,7 @@ async function cmdRun(args) {
 
     const fd = openSync(promptPath, 'r');    // stdin from file == `< prompt-file`
     const startedAt = Date.now();
-    const child = spawn('codex', argv, { stdio: [fd, 'pipe', 'pipe'] });
+    child = spawn('codex', argv, { stdio: [fd, 'pipe', 'pipe'], detached: true });
     let stdout = '', stderr = '';
     child.stdout.on('data', (d) => { stdout += d; });
     child.stderr.on('data', (d) => { stderr += d; });
@@ -334,7 +338,7 @@ async function cmdRun(args) {
       const timeoutMs = Number(process.env.CXR_RUN_TIMEOUT_MS) || CODEX_TIMEOUT_MS;
       exit = await new Promise((res, rej) => {
         const timer = setTimeout(() => {
-          child.kill('SIGKILL');
+          killCodex();
           saveLogs();
           rej(new ReviewError('timeout', `codex did not finish within ${timeoutMs} ms\n${stderr.slice(-4000)}`));
         }, timeoutMs);
