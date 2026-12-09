@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync, execFileSync } from 'node:child_process';
-import { readFileSync, existsSync, readdirSync, rmSync, mkdtempSync } from 'node:fs';
+import { readFileSync, existsSync, readdirSync, rmSync, mkdtempSync, writeFileSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -286,6 +286,33 @@ test('reviewFixture passes --protocol through to the runner', () => {
     for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
     rmSync(privateTmp, { recursive: true, force: true });
     fake.cleanup();
+  }
+});
+
+test('reviewFixture turns a run result without a usable record into an error entry', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cxr-fakenode-'));
+  const privateTmp = mkdtempSync(join(tmpdir(), 'cxr-caltest-'));
+  const saved = { PATH: process.env.PATH, TMPDIR: process.env.TMPDIR };
+  process.env.PATH = `${dir}:${saved.PATH}`;
+  process.env.TMPDIR = privateTmp;
+  try {
+    const fixture = loadManifest().fixtures[0];
+    for (const record of [undefined, { protocol: 'v9', result: {} }]) {
+      const out = JSON.stringify({ ok: true, final_verdict: 'PASS', reviewer_verdict: 'PASS', issue_count: 0, body: '', record });
+      writeFileSync(join(dir, 'node'), `#!/bin/sh
+if [ "$2" = run ]; then printf '%s\\n' '${out}'; exit 0; fi
+exec ${JSON.stringify(process.execPath)} "$@"
+`);
+      chmodSync(join(dir, 'node'), 0o755);
+      const entry = reviewFixture(fixture, {});
+      assert.equal(entry.id, fixture.id);
+      assert.equal(entry.expected_verdict, fixture.expected_verdict);
+      assert.match(entry.error, /unknown protocol/);
+    }
+  } finally {
+    for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    rmSync(privateTmp, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 

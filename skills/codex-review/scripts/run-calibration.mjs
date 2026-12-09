@@ -103,6 +103,12 @@ export function reviewFixture(fixture, { model = DEFAULT_MODEL, deep = false, ke
       return { id: fixture.id, expected_verdict: fixture.expected_verdict, error: run.stderr.trim() || 'run failed' };
     }
     const out = JSON.parse(run.stdout);
+    let candidates;
+    try {
+      candidates = candidatesFromRecord(out.record);
+    } catch (e) {
+      return { id: fixture.id, expected_verdict: fixture.expected_verdict, error: e.message };
+    }
     return {
       id: fixture.id,
       expected_verdict: fixture.expected_verdict,
@@ -110,7 +116,7 @@ export function reviewFixture(fixture, { model = DEFAULT_MODEL, deep = false, ke
       reviewer_verdict: out.reviewer_verdict,
       issue_count: out.issue_count,
       review_depth: out.frontmatter?.review_depth ?? null,
-      candidates: candidatesFromRecord(out.record),
+      candidates,
       body: out.body,
     };
   } finally {
