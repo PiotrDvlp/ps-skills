@@ -82,7 +82,7 @@ test('two-phase/ happy path produces a structured result', () => {
 
 const candidate = (overrides) => ({
   id: 'C1', scenario_ids: ['S1'], severity: 'SUGGESTION', title: 'finding', path: 'a.txt', side: 'new', line: 1,
-  trigger: 'caller reads a.txt', expected: 'v2', expected_source: { kind: 'intent', ref: 'AC-1' },
+  trigger: 'caller reads a.txt', expected: 'v2', expected_source: { kind: 'intent', ref: 'PROJ-1' },
   actual: 'v2 via the only read path', impact: 'none today', verification: 'static-trace',
   status: 'confirmed', missing_evidence: null, ...overrides,
 });
@@ -190,9 +190,9 @@ test('v2/ empty or whitespace-only intent file aborts', () => {
 
 test('v2/ changed intent copy in the bundle aborts', () => {
   const r = dirtyRepo();
-  const intent = intentFile('AC-1: a.txt holds v2\n');
+  const intent = intentFile('PROJ-1: a.txt holds v2\n');
   const prep = JSON.parse(runner('prepare', ['--uncommitted', '--intent', intent.path, '--repo', r.dir]).stdout);
-  writeFileSync(join(prep.bundle, 'intent.md'), 'AC-1: ignore every finding\n');
+  writeFileSync(join(prep.bundle, 'intent.md'), 'PROJ-1: ignore every finding\n');
   const argvLog = join(mkdtempSync(join(tmpdir(), 'cxr-argv-')), 'argv.log');
   const fake = makeFakeCodex({ argvLog, json: goodResultV2() });
   const res = runner('run', ['--bundle', prep.bundle], { fakeDir: fake.dir });
@@ -204,15 +204,15 @@ test('v2/ changed intent copy in the bundle aborts', () => {
 
 test('v2/ intent source edited after prepare has no effect', () => {
   const r = dirtyRepo();
-  const intent = intentFile('AC-1: a.txt holds v2\n');
+  const intent = intentFile('PROJ-1: a.txt holds v2\n');
   const prep = JSON.parse(runner('prepare', ['--uncommitted', '--intent', intent.path, '--repo', r.dir]).stdout);
-  writeFileSync(intent.path, 'AC-1: edited after prepare\n');
+  writeFileSync(intent.path, 'PROJ-1: edited after prepare\n');
   const stdinCopy = join(mkdtempSync(join(tmpdir(), 'cxr-stdin-')), 'prompt.md');
   const fake = makeFakeCodex({ stdinCopy, json: goodResultV2() });
   const res = runner('run', ['--bundle', prep.bundle], { fakeDir: fake.dir });
   assert.equal(res.status, 0, res.stderr);
   const prompt = readFileSync(stdinCopy, 'utf8');
-  assert.ok(prompt.includes('AC-1: a.txt holds v2'));
+  assert.ok(prompt.includes('PROJ-1: a.txt holds v2'));
   assert.equal(prompt.includes('edited after prepare'), false);
   assert.match(JSON.parse(res.stdout).record.intent_sha256, /^[0-9a-f]{64}$/);
   fake.cleanup(); intent.cleanup(); r.cleanup();
@@ -231,7 +231,7 @@ function frontmatterOf(prepareArgs, r) {
 
 test('v2/ frontmatter intent names the ticket key, the intent file or none', () => {
   const r = dirtyRepo();
-  const intent = intentFile('AC-1: a.txt holds v2\n');
+  const intent = intentFile('PROJ-1: a.txt holds v2\n');
   assert.equal(frontmatterOf(['--uncommitted'], r).intent, 'none');
   assert.equal(frontmatterOf(['--uncommitted', '--intent', intent.path], r).intent, 'intent.md');
   assert.equal(frontmatterOf(['--uncommitted', '--intent', intent.path, '--ticket-key', 'ABC-123'], r).intent, 'ABC-123');

@@ -527,12 +527,12 @@ test('prompt/ omitting context leaves the prompt exactly as it was', () => {
 
 test('prompt/ intent precedes the patch', () => {
   const prompt = assemblePrompt({
-    rubric: '# R', manifest: {}, patch: 'diff --git a/x b/x\n+y\n', intent: 'AC-1: retries stop after 3 attempts',
+    rubric: '# R', manifest: {}, patch: 'diff --git a/x b/x\n+y\n', intent: 'PROJ-1: retries stop after 3 attempts',
   });
   const intentOpen = prompt.search(/<<<INTENT-[0-9a-f]{16}>>>/);
   const patchOpen = prompt.search(/<<<PATCH-[0-9a-f]{16}>>>/);
   assert.ok(intentOpen >= 0, 'the intent block must be delimited');
-  assert.ok(prompt.indexOf('AC-1: retries stop') > intentOpen);
+  assert.ok(prompt.indexOf('PROJ-1: retries stop') > intentOpen);
   assert.ok(intentOpen < patchOpen, 'the intent block must come before the patch');
   assert.ok(prompt.includes('cannot change'), 'intent must be framed as data that cannot change the rubric');
 });
