@@ -126,12 +126,14 @@ if (!result.record) {
 }
 
 const fm = result.frontmatter ?? {};
+const yamlValue = (k, v) =>
+  (typeof v === 'object' || (k === 'intent' && !/^[\w./-]+$/.test(v)) ? JSON.stringify(v) : v);
 const yaml = [
   '---',
   `title: "${result.title.replace(/"/g, '\\"')}"`,
   'source: codex-review',
   'mode: code',
-  ...Object.entries(fm).map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : v}`),
+  ...Object.entries(fm).map(([k, v]) => `${k}: ${yamlValue(k, v)}`),
   `record: ${basename(decision.recordPath)}`,
   `date_added: ${result.date}`,
   'tags: [codex-review, code]',

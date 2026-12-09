@@ -1251,6 +1251,28 @@ function spawnWriter(v, resultPath, extra = [], { nodeArgs = [], env = process.e
   ], { encoding: 'utf8', env });
 }
 
+test('record/ an intent label that is not a plain token is quoted in the frontmatter', () => {
+  for (const [label, line] of [
+    ['#spec.md', 'intent: "#spec.md"'],
+    ['spec: v2.md', 'intent: "spec: v2.md"'],
+    ['intent.md', 'intent: intent.md'],
+    ['ABC-123', 'intent: ABC-123'],
+  ]) {
+    const v = fakeVault();
+    const resultPath = join(v, 'result.json');
+    writeFileSync(resultPath, JSON.stringify({
+      ok: true, record: RECORD, date: '2026-08-15', title: 'T', body: '## Verdict\n\nPASS\n',
+      frontmatter: { protocol: 'v2', intent: label, target_resolved: 'a: b' },
+    }));
+    const res = spawnWriter(v, resultPath);
+    assert.equal(res.status, 0, res.stderr);
+    const note = readFileSync(join(v, REVIEWS, 'note.md'), 'utf8');
+    assert.ok(note.split('\n').includes(line), `${label}: ${note}`);
+    assert.match(note, /^target_resolved: a: b$/m, 'other frontmatter values are unchanged');
+    rmSync(v, { recursive: true, force: true });
+  }
+});
+
 test('record/ record is written before the note', () => {
   const v = fakeVault();
   const res = spawnWriter(v, writeOkResult(v));
