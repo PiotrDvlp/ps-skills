@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import {
   existsSync, readFileSync, writeFileSync, mkdirSync, rmSync, mkdtempSync, statSync, readdirSync,
-  utimesSync,
+  utimesSync, chmodSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -584,8 +584,11 @@ test('write-decision/ suffixes on collision and defers on unknown routing', () =
   const d1 = decideWrite({ result, routing: 'project', baseDir, slug: 's', existing: [] });
   assert.equal(d1.path, `${baseDir}/s.md`);
 
+  assert.equal(d1.recordPath, `${baseDir}/s.record.json`);
+
   const d2 = decideWrite({ result, routing: 'project', baseDir, slug: 's', existing: [`${baseDir}/s.md`] });
   assert.equal(d2.path, `${baseDir}/s-2.md`);
+  assert.equal(d2.recordPath, `${baseDir}/s-2.record.json`);
 
   const d3 = decideWrite({ result, routing: 'unknown', baseDir, slug: 's', existing: [] });
   assert.equal(d3.shouldWrite, false, 'unknown namespace needs confirmation');
@@ -593,6 +596,8 @@ test('write-decision/ suffixes on collision and defers on unknown routing', () =
 });
 
 // ---------------------------------------------------------------- writer-gate/
+
+const RECORD = { protocol: 'v2', result: { verdict: 'PASS' }, derived: { final_verdict: 'PASS' } };
 
 function fakeVault() {
   const v = mkdtempSync(join(tmpdir(), 'cxr-vault-'));
@@ -623,7 +628,7 @@ test('writer-gate/ a successful run writes the note and prepends log.md once', (
   const v = fakeVault();
   const resultPath = join(v, 'result.json');
   writeFileSync(resultPath, JSON.stringify({
-    ok: true, date: '2026-08-15', title: 'Codex review — abc',
+    ok: true, record: RECORD, date: '2026-08-15', title: 'Codex review — abc',
     body: '## Verdict\n\nPASS\n\n## Issues\n\nNo findings.\n',
     frontmatter: { model_requested: 'gpt-5.6-sol', final_verdict: 'PASS' },
   }));
@@ -649,7 +654,7 @@ test('writer-gate/ unknown routing without confirmation writes nothing', () => {
   const v = fakeVault();
   const resultPath = join(v, 'result.json');
   writeFileSync(resultPath, JSON.stringify({
-    ok: true, date: '2026-08-15', title: 'T', body: 'x', frontmatter: {},
+    ok: true, record: RECORD, date: '2026-08-15', title: 'T', body: 'x', frontmatter: {},
   }));
   const res = spawnSync('node', [WRITER,
     '--result', resultPath, '--vault', v,
@@ -664,7 +669,7 @@ test('writer-gate/ missing sentinel aborts before the note write (all-or-nothing
   const v = fakeVault();
   const resultPath = join(v, 'result.json');
   writeFileSync(resultPath, JSON.stringify({
-    ok: true, date: '2026-08-15', title: 'T', body: 'x', frontmatter: {},
+    ok: true, record: RECORD, date: '2026-08-15', title: 'T', body: 'x', frontmatter: {},
   }));
   writeFileSync(join(v, 'log.md'), '# Log\n\nno sentinel here\n');
 
@@ -686,7 +691,7 @@ test('writer-gate/ missing log.md aborts cleanly with no stack trace and no note
   rmSync(join(v, 'log.md'));
   const resultPath = join(v, 'result.json');
   writeFileSync(resultPath, JSON.stringify({
-    ok: true, date: '2026-08-15', title: 'T', body: 'x', frontmatter: {},
+    ok: true, record: RECORD, date: '2026-08-15', title: 'T', body: 'x', frontmatter: {},
   }));
 
   const res = spawnSync('node', [WRITER,
@@ -707,7 +712,7 @@ test('writer-gate/ --no-log writes the note into a new directory and never touch
   rmSync(join(v, 'log.md'));
   const resultPath = join(v, 'result.json');
   writeFileSync(resultPath, JSON.stringify({
-    ok: true, date: '2026-08-15', title: 'T', body: '## Verdict\n\nPASS\n', frontmatter: {},
+    ok: true, record: RECORD, date: '2026-08-15', title: 'T', body: '## Verdict\n\nPASS\n', frontmatter: {},
   }));
 
   const res = spawnSync('node', [WRITER,
@@ -730,7 +735,7 @@ test('writer-gate/ a log.md that cannot be read (directory) aborts cleanly with 
   mkdirSync(join(v, 'log.md'));
   const resultPath = join(v, 'result.json');
   writeFileSync(resultPath, JSON.stringify({
-    ok: true, date: '2026-08-15', title: 'T', body: 'x', frontmatter: {},
+    ok: true, record: RECORD, date: '2026-08-15', title: 'T', body: 'x', frontmatter: {},
   }));
 
   const res = spawnSync('node', [WRITER,
@@ -750,7 +755,7 @@ test('writer-gate/ a $& in the title is written literally, never splicing the se
   const v = fakeVault();
   const resultPath = join(v, 'result.json');
   writeFileSync(resultPath, JSON.stringify({
-    ok: true, date: '2026-08-15', title: 'review of foo$& bar',
+    ok: true, record: RECORD, date: '2026-08-15', title: 'review of foo$& bar',
     body: '## Verdict\n\nPASS\n', frontmatter: {},
   }));
 
@@ -775,7 +780,7 @@ test('writer-gate/ a held log.md.lock aborts cleanly with no note written', () =
   const logBefore = readFileSync(join(v, 'log.md'));
   const resultPath = join(v, 'result.json');
   writeFileSync(resultPath, JSON.stringify({
-    ok: true, date: '2026-08-15', title: 'T', body: 'x', frontmatter: {},
+    ok: true, record: RECORD, date: '2026-08-15', title: 'T', body: 'x', frontmatter: {},
   }));
 
   const res = spawnSync('node', [WRITER,
@@ -798,7 +803,7 @@ test('writer-gate/ a successful run removes its log.md.lock', () => {
   const lockPath = join(v, 'log.md.lock');
   const resultPath = join(v, 'result.json');
   writeFileSync(resultPath, JSON.stringify({
-    ok: true, date: '2026-08-15', title: 'T',
+    ok: true, record: RECORD, date: '2026-08-15', title: 'T',
     body: '## Verdict\n\nPASS\n', frontmatter: {},
   }));
 
@@ -820,7 +825,7 @@ test('writer-gate/ a stale log.md.lock is stolen so a crashed writer cannot wedg
   utimesSync(lockPath, stale, stale); // older than the 30s staleness window
   const resultPath = join(v, 'result.json');
   writeFileSync(resultPath, JSON.stringify({
-    ok: true, date: '2026-08-15', title: 'T',
+    ok: true, record: RECORD, date: '2026-08-15', title: 'T',
     body: '## Verdict\n\nPASS\n', frontmatter: {},
   }));
 
@@ -837,7 +842,7 @@ test('writer-gate/ dry-run agrees with a real run on a sentinel-less vault (exit
   const v = fakeVault();
   const resultPath = join(v, 'result.json');
   writeFileSync(resultPath, JSON.stringify({
-    ok: true, date: '2026-08-15', title: 'T', body: 'x', frontmatter: {},
+    ok: true, record: RECORD, date: '2026-08-15', title: 'T', body: 'x', frontmatter: {},
   }));
   writeFileSync(join(v, 'log.md'), '# Log\n\nno sentinel here\n');
 
@@ -869,7 +874,7 @@ test('writer-gate/ the log path creates a missing base directory like --no-log d
   const v = fakeVault();
   const resultPath = join(v, 'result.json');
   writeFileSync(resultPath, JSON.stringify({
-    ok: true, date: '2026-08-15', title: 'T', body: '## Verdict\n\nPASS\n', frontmatter: {},
+    ok: true, record: RECORD, date: '2026-08-15', title: 'T', body: '## Verdict\n\nPASS\n', frontmatter: {},
   }));
   const res = spawnSync('node', [WRITER,
     '--result', resultPath, '--vault', v,
@@ -878,6 +883,105 @@ test('writer-gate/ the log path creates a missing base directory like --no-log d
   assert.equal(res.status, 0, res.stderr);
   assert.match(readFileSync(join(v, 'outputs/newproj/codex-reviews/note.md'), 'utf8'), /## Verdict/);
   assert.match(readFileSync(join(v, 'log.md'), 'utf8'), /\[\[note\]\]/);
+  rmSync(v, { recursive: true, force: true });
+});
+
+// ---------------------------------------------------------------- record/
+
+const REVIEWS = 'outputs/p/codex-reviews';
+
+function writeOkResult(v) {
+  const resultPath = join(v, 'result.json');
+  writeFileSync(resultPath, JSON.stringify({
+    ok: true, record: RECORD, date: '2026-08-15', title: 'T', body: '## Verdict\n\nPASS\n', frontmatter: {},
+  }));
+  return resultPath;
+}
+
+function spawnWriter(v, resultPath, extra = [], { nodeArgs = [], env = process.env } = {}) {
+  return spawnSync('node', [...nodeArgs, WRITER,
+    '--result', resultPath, '--vault', v,
+    '--base-dir', REVIEWS, '--slug', 'note', '--routing', 'project', ...extra,
+  ], { encoding: 'utf8', env });
+}
+
+test('record/ record is written before the note', () => {
+  const v = fakeVault();
+  const res = spawnWriter(v, writeOkResult(v));
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(readFileSync(join(v, REVIEWS, 'note.record.json'), 'utf8'), `${JSON.stringify(RECORD, null, 2)}\n`);
+  assert.match(readFileSync(join(v, REVIEWS, 'note.md'), 'utf8'), /^record: note\.record\.json$/m);
+  assert.deepEqual(readdirSync(join(v, REVIEWS)).sort(), ['note.md', 'note.record.json']);
+  rmSync(v, { recursive: true, force: true });
+});
+
+test('record/ orphan record moves the slug to -2', () => {
+  const v = fakeVault();
+  writeFileSync(join(v, REVIEWS, 'note.record.json'), '{"orphan":true}\n');
+  const res = spawnWriter(v, writeOkResult(v));
+  assert.equal(res.status, 0, res.stderr);
+  assert.equal(existsSync(join(v, REVIEWS, 'note.md')), false, 'the orphan slug must not get a note');
+  assert.equal(readFileSync(join(v, REVIEWS, 'note.record.json'), 'utf8'), '{"orphan":true}\n');
+  assert.match(readFileSync(join(v, REVIEWS, 'note-2.md'), 'utf8'), /^record: note-2\.record\.json$/m);
+  assert.equal(existsSync(join(v, REVIEWS, 'note-2.record.json')), true);
+  assert.match(readFileSync(join(v, 'log.md'), 'utf8'), /\[\[note-2\]\]/);
+  rmSync(v, { recursive: true, force: true });
+});
+
+test('record/ failed log write removes note and record', () => {
+  const v = fakeVault();
+  const logPath = join(v, 'log.md');
+  const logBefore = readFileSync(logPath);
+  chmodSync(logPath, 0o444);
+  const res = spawnWriter(v, writeOkResult(v));
+  chmodSync(logPath, 0o644);
+  assert.equal(res.status, 1);
+  assert.match(res.stderr, /\[abort\] log write failed/);
+  assert.equal(JSON.parse(res.stdout).written, false);
+  assert.deepEqual(readdirSync(join(v, REVIEWS)), [], 'neither note, record nor temp file may remain');
+  assert.deepEqual(readFileSync(logPath), logBefore);
+  rmSync(v, { recursive: true, force: true });
+});
+
+test('record/ failed note write removes the record', () => {
+  const blockNoteTemp = `data:text/javascript,${encodeURIComponent(
+    "import { mkdirSync } from 'node:fs'; mkdirSync(`${process.env.CXR_NOTE_PATH}.tmp-${process.pid}`);",
+  )}`;
+  for (const extra of [['--no-log'], []]) {
+    const v = fakeVault();
+    const logBefore = readFileSync(join(v, 'log.md'));
+    const res = spawnWriter(v, writeOkResult(v), extra, {
+      nodeArgs: ['--import', blockNoteTemp],
+      env: { ...process.env, CXR_NOTE_PATH: join(v, REVIEWS, 'note.md') },
+    });
+    const label = extra.join(' ') || 'log path';
+    assert.equal(res.status, 1, `${label}: ${res.stderr}`);
+    assert.match(res.stderr, /^\[abort\] cannot write note, record removed: EISDIR$/m, label);
+    assert.equal(JSON.parse(res.stdout).written, false, label);
+    const left = readdirSync(join(v, REVIEWS));
+    assert.equal(left.length, 1, `${label}: only the planted directory may remain, got ${left}`);
+    assert.match(left[0], /^note\.md\.tmp-\d+$/, label);
+    assert.equal(statSync(join(v, REVIEWS, left[0])).isDirectory(), true, label);
+    assert.deepEqual(readFileSync(join(v, 'log.md')), logBefore, label);
+    rmSync(v, { recursive: true, force: true });
+  }
+});
+
+test('record/ a result without a record is refused before any write', () => {
+  const v = fakeVault();
+  const resultPath = join(v, 'result.json');
+  writeFileSync(resultPath, JSON.stringify({
+    ok: true, date: '2026-08-15', title: 'T', body: 'x', frontmatter: {},
+  }));
+  const logBefore = readFileSync(join(v, 'log.md'));
+  for (const extra of [['--no-log'], []]) {
+    const res = spawnWriter(v, resultPath, extra);
+    assert.equal(res.status, 1);
+    assert.match(res.stderr, /^\[abort\] .*no record/m);
+    assert.equal(JSON.parse(res.stdout).written, false);
+    assert.deepEqual(readdirSync(join(v, REVIEWS)), []);
+    assert.deepEqual(readFileSync(join(v, 'log.md')), logBefore);
+  }
   rmSync(v, { recursive: true, force: true });
 });
 

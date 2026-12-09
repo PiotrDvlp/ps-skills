@@ -7,10 +7,10 @@
 // test can falsify.
 
 import {
-  readFileSync, writeFileSync, existsSync, readdirSync, unlinkSync,
+  readFileSync, writeFileSync, existsSync, readdirSync, unlinkSync, renameSync,
   openSync, closeSync, writeSync, statSync, mkdirSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { decideWrite } from './write-decision.mjs';
 
 // log.md is read-modify-written, so two concurrent reviews could both pass the
@@ -119,6 +119,12 @@ if (!decision.shouldWrite) {
   process.exit(1);
 }
 
+if (!result.record) {
+  console.error('[abort] the runner result has no record; rerun the review with the current run-code-review.mjs');
+  console.log(JSON.stringify({ written: false, reason: 'runner result has no record' }, null, 2));
+  process.exit(1);
+}
+
 const fm = result.frontmatter ?? {};
 const yaml = [
   '---',
@@ -126,6 +132,7 @@ const yaml = [
   'source: codex-review',
   'mode: code',
   ...Object.entries(fm).map(([k, v]) => `${k}: ${typeof v === 'object' ? JSON.stringify(v) : v}`),
+  `record: ${basename(decision.recordPath)}`,
   `date_added: ${result.date}`,
   'tags: [codex-review, code]',
   '---',
@@ -133,15 +140,62 @@ const yaml = [
 ].join('\n');
 
 const notePath = join(args.vault, decision.path);
+const recordPath = join(args.vault, decision.recordPath);
 if (!args.dryRun) mkdirSync(absBase, { recursive: true });
+
+function removeQuietly(paths) {
+  for (const p of paths) {
+    try { unlinkSync(p); } catch { /* best effort */ }
+  }
+}
+
+function writeViaTemp(finalPath, content) {
+  const tmp = `${finalPath}.tmp-${process.pid}`;
+  try {
+    writeFileSync(tmp, content);
+    renameSync(tmp, finalPath);
+  } catch (err) {
+    removeQuietly([tmp]);
+    throw err;
+  }
+}
+
+/** Writes the record, then the note; a note failure removes the record, so no note exists without its record. */
+function writeRecordAndNote() {
+  try {
+    writeViaTemp(recordPath, `${JSON.stringify(result.record, null, 2)}\n`);
+  } catch (err) {
+    throw new CleanAbort(`[abort] cannot write record: ${err.code || err.message}`, 'record write failed');
+  }
+  try {
+    writeViaTemp(notePath, yaml + result.body);
+  } catch (err) {
+    removeQuietly([recordPath]);
+    throw new CleanAbort(`[abort] cannot write note, record removed: ${err.code || err.message}`, 'note write failed, record removed');
+  }
+}
+
+function reportAbort(err) {
+  if (err instanceof CleanAbort) {
+    console.error(err.message);
+    console.log(JSON.stringify({ written: false, reason: err.reason }, null, 2));
+  } else {
+    console.error(`[abort] ${err && err.stack ? err.stack : err}`);
+  }
+}
 
 if (args.noLog) {
   if (args.dryRun) {
-    console.log(JSON.stringify({ written: false, dryRun: true, path: notePath, logLine: null }, null, 2));
+    console.log(JSON.stringify({ written: false, dryRun: true, path: notePath, record: recordPath, logLine: null }, null, 2));
     process.exit(0);
   }
-  writeFileSync(notePath, yaml + result.body);
-  console.log(JSON.stringify({ written: true, path: notePath, logLine: null }, null, 2));
+  try {
+    writeRecordAndNote();
+  } catch (err) {
+    reportAbort(err);
+    process.exit(1);
+  }
+  console.log(JSON.stringify({ written: true, path: notePath, record: recordPath, logLine: null }, null, 2));
   process.exit(0);
 }
 
@@ -174,32 +228,23 @@ try {
   }
 
   if (args.dryRun) {
-    console.log(JSON.stringify({ written: false, dryRun: true, path: decision.path, logLine: decision.logLine }, null, 2));
+    console.log(JSON.stringify({ written: false, dryRun: true, path: decision.path, record: decision.recordPath, logLine: decision.logLine }, null, 2));
   } else {
-    try {
-      writeFileSync(notePath, yaml + result.body);
-    } catch (err) {
-      throw new CleanAbort(`[abort] cannot write note: ${err.code || err.message}`, 'log handoff failed before note write');
-    }
+    writeRecordAndNote();
 
     try {
       // Function replacement: a string replacement would splice `$&` (and friends)
       // from a Codex-derived title into the log line as the matched sentinel.
       writeFileSync(logPath, log.replace(SENTINEL, () => `${SENTINEL}\n\n${decision.logLine}`));
     } catch (err) {
-      try { unlinkSync(notePath); } catch { /* best effort */ }
-      throw new CleanAbort(`[abort] log write failed after note write, note removed: ${err.code || err.message}`, 'note removed after log handoff failure');
+      removeQuietly([notePath, recordPath]);
+      throw new CleanAbort(`[abort] log write failed after note write, note and record removed: ${err.code || err.message}`, 'note and record removed after log handoff failure');
     }
 
-    console.log(JSON.stringify({ written: true, path: decision.path, logLine: decision.logLine }, null, 2));
+    console.log(JSON.stringify({ written: true, path: decision.path, record: decision.recordPath, logLine: decision.logLine }, null, 2));
   }
 } catch (err) {
-  if (err instanceof CleanAbort) {
-    console.error(err.message);
-    console.log(JSON.stringify({ written: false, reason: err.reason }, null, 2));
-  } else {
-    console.error(`[abort] ${err && err.stack ? err.stack : err}`);
-  }
+  reportAbort(err);
   exitCode = 1;
 } finally {
   try { unlinkSync(lockPath); } catch { /* best effort */ }
