@@ -10,11 +10,12 @@ This is the "feed the evaluator known-good and known-bad cases" step from the
 loop-engineering literature — the one check neither the harness nor the mutation gate can
 replace, because the reviewer is a model, not a function.
 
-**This set is a smoke check, not a ranking tool.** It cannot rank models. On 2026-12-09 it
-scored `gpt-5.6-sol` and `gpt-6.1-sol` the same, while real reviews showed a drop: the PASS
-rate was 45% over 177 reviews, against 67% over 30. Use it to confirm that the
-runner, the schema and a model tier work end to end and that obvious defects are still caught.
-Compare models on real reviews, not on this corpus.
+**This set is a smoke check, not a ranking tool.** On 2026-12-09 the set was found unable to
+rank models: it scored `gpt-5.6-sol` and `gpt-6.1-sol` the same, while on real code-mode
+reviews `gpt-5.6-sol` returned PASS on 45% of 177 reviews and `gpt-6.1-sol` on 67% of 30
+(different diffs per model, so a signal, not a controlled measurement). Use it to confirm that
+the runner, the schema and a model tier work end to end and that obvious defects are still
+caught. Compare models on real reviews, not on this corpus.
 
 ## Invocation
 
