@@ -17,6 +17,9 @@ Treat the following as the canonical entry points:
 - `/codex-review code --base <branch>`
 - `/codex-review code --commit <sha>`
 - `/codex-review code --deep` (= same model at `-c model_reasoning_effort="xhigh"` for hard correctness/security work)
+- `/codex-review code --ticket <KEY> [--ticket-comments]` (ticket text as the intent; see "Ticket as intent")
+- `/codex-review code --intent <file>` (a spec excerpt or interface contract as the intent)
+- `/codex-review code --previous <slug>.record.json --base <record base_sha>` (repair round; see "Code repair rounds")
 - `/codex-review calibration [--filter <id>] [--model <m>] [--deep] [--threshold <recall>]`
   — measure the reviewer against the known-verdict corpus (`references/calibration/`):
   recall/precision over planted defects and clean diffs. Read-only measurement by default;
@@ -28,9 +31,13 @@ Common flags:
 - `--model <name>` — model override. Default `gpt-6.2-astra` for all modes, including `--deep` (`DEFAULT_MODEL` in `scripts/code-review-core.mjs`; switched from `gpt-6.1-sol` on 2026-12-09 — Piotr's decision; judged in real use against /code-review (design §Why)).
   - Allowed: `gpt-6.2-sol`, `gpt-6.2-astra` (default), `gpt-6.1-sol`, `gpt-6-astra`, `gpt-6-sol`, `gpt-6.1-terra`, `gpt-6-luna`, `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna` (`ALLOWED_MODELS`, the same list as second-view's). Cheaper tiers are for calibration experiments, not production review defaults. Judge a new default in real use with the `## Comparison` count (see Comparison).
   - **`gpt-5.6-pro` is not usable here** — verified 2026-08-06, it returns HTTP 400 `invalid_request_error`: "The 'gpt-5.6-pro' model is not supported when using Codex with a ChatGPT account." Reject it with a one-line error instead of burning a run on it.
-- `--deep` — raises reasoning effort to `xhigh` on the already-resolved model. It never changes the selected model — use `--deep` for a high-risk review. Without `--deep`, the runners pin the effort: `high` in code mode, `medium` in design and plan modes; duel mode passes none (model default). Every runner passes `--ignore-user-config`, so `~/.codex/config.toml` sets neither the model nor the effort.
+- `--deep` — raises reasoning effort to `xhigh` on the already-resolved model. It never changes the selected model. Use it for high-risk correctness or security work. Without `--deep`, the runners pin the effort: `high` in code mode, `medium` in design and plan modes; duel mode passes none (model default). Every runner passes `--ignore-user-config`, so `~/.codex/config.toml` sets neither the model nor the effort.
   - Valid in `code`, `design`, and `plan` modes. **Reject `--deep` in `duel` mode** with a one-line error: it would raise effort on the Codex track only, and a stronger generator on one side is the exact asymmetry the blindness invariant forbids (see `references/invocation-duel.md`).
   - Every mode's spoke must actually apply the override when `--deep` is passed. If a spoke does not, do **not** record `reasoning_effort: xhigh` — the frontmatter would claim an effort the run never used.
+- `--protocol v1|v2` — code mode only: the review protocol. Default `v2`; `v1` is the rollback path and keeps the v1 rubric and schema. A repair round (`--previous`) needs `v2`.
+- `--intent <file>` — code mode only, v2 only: text written before the code (ticket fields, acceptance criteria, spec excerpt, interface contract), sent to Codex as delimited data ahead of the patch. A missing file aborts with `no_intent`.
+- `--ticket <KEY>` / `--ticket-comments` — code mode only, skill level: Claude fetches the ticket and writes the intent file; the runner never sees these flags. See "Ticket as intent".
+- `--previous <record.json>` — code mode only, v2 only: repair round against the record of an earlier round. See "Code repair rounds".
 - `--claude-model <name>` — duel mode only: Claude-side subagent model, one of `sonnet | opus | haiku | fable`. Default: omit to inherit the session model.
 - `--repo <path>` — explicit repo root for `-C` (design/plan modes); overrides plan frontmatter and `git rev-parse`
 - `--out <path>` — output path override
@@ -39,7 +46,12 @@ Common flags:
 ## Hard rules (refuse if violated)
 
 1. Codex always runs with `-s read-only`. **Reject any `--sandbox` override** with a one-line error and stop.
-2. **Never prefill Codex with conversation history**, memory, or notes. The prompt is artifact + rubric, plus in code mode an optional `run --context <file>` holding verification the caller already performed (measured results, not opinions or direction); the runner frames it as data that cannot waive a rubric item.
+2. **Never prefill Codex with conversation history**, memory, or notes. The prompt is the artifact and the rubric. Code mode may add these inputs, each rendered as delimited data that cannot change the rubric or waive a rubric item:
+   - `--context <file>` (`run`): verification the caller already performed, as measured results, not opinions or direction.
+   - `--intent <file>` (`prepare`): text written before the code, such as ticket fields, acceptance criteria, a spec excerpt or an interface contract.
+   - `--previous <record.json>` (`prepare`): this skill's own structured record from an earlier round (repair mode).
+
+   Still forbidden: conversation history, memory, stored notes, and Claude's draft conclusions.
 3. **Refuse to run `codex apply`, `codex exec workspace-write`, or any writing Codex subcommand** under this skill. `codex exec` **under `-s read-only`** is permitted — it is how design, plan, duel, and (since 2026-08-15) code mode all invoke Codex. The rule that matters is the sandbox, not the subcommand name: `codex review` was never safer than `codex exec`, it was merely narrower, and it could not carry a rubric.
 4. **Hard refuse** if the target artifact is ≥500 KiB. Suggest the user decompose it into smaller artifacts.
 5. **Duel mode: both generators get rubric + brief and nothing else.** No conversation history, no hot-cache notes, no memory, no cross-feeding of one proposal into the other. Any per-side prompt asymmetry defeats the mode — refuse and restate the brief-only rule. Codex's read-only sandbox (rule 1) still applies to the duel's Codex track.
@@ -86,6 +98,17 @@ Load references/rubric-duel.md for the shared proposal rubric given verbatim to 
 Load references/invocation-duel.md for the duel parallel-blind execution protocol and synthesis structure.
 Load references/calibration.md for the `calibration` invocation — corpus, scoring, and interpretation (recall/precision over known-verdict diffs).
 
+## Ticket as intent
+
+Ticket text goes to OpenAI through Codex. Only an explicit `--ticket <KEY>` fetches a ticket: that flag is the user's consent, per run, to send the ticket text out. Do not detect a key from the branch name, the commit messages or the conversation.
+
+- Claude fetches the ticket with any available read-only Jira tool and writes the intent file: key, summary, description, the acceptance-criteria field when the ticket has one, and the `created` and `updated` timestamps. The skill cannot prove the text predates the code; the timestamps let the reader judge.
+- Comments are left out unless `--ticket-comments` is passed.
+- No Jira tool is available, or the fetch fails with `ALLOWLIST_VIOLATION`: say so in one line and run without intent. The record then has `intent_sha256: null`.
+- Pass the file to `prepare` as `--intent <file>`. The runner never sees `--ticket` or `--ticket-comments` and stays tool-agnostic; it copies the file into the bundle, so editing it afterwards has no effect.
+
+Without an intent, the reviewer takes expected results from contracts and base behavior, and labels anything else `inferred-from-patch`.
+
 ## Writing the review note
 
 The note is written by THIS skill (Claude), not by Codex. Codex is read-only.
@@ -104,7 +127,9 @@ claude_model: <claude model id or "session-inherit">      # duel mode only   # h
 shared_prompt_sha256: <sha256 of the shared prompt file>   # duel mode only — build-time input to verify-duel-symmetry.mjs (passed as --recorded-sha); the note copy is human-audit evidence
 shared_prompt_verified: true                               # duel mode only — set only after the verify script passed   # human-audit (synthesis self-check evidence)
 sandbox: read-only                                                       # machine-produced (runner emits it); no in-graph reader
-rubric: rubric-design.md | rubric-plan.md | rubric-code.md | rubric-duel.md   # human-audit
+rubric: rubric-design.md | rubric-plan.md | rubric-code-v2.md | rubric-code.md | rubric-duel.md   # human-audit (rubric-code.md is code protocol v1)
+protocol: v1 | v2                                          # code mode only, from the runner result; human-audit
+record: <slug>.record.json                                 # code mode only; written by write-note.mjs next to the note; consumer: --previous in a repair round
 repo_root_resolved: true | false                                        # human-audit
 repo_read: ok | failed                                     # design/plan modes, from the runner JSON; human-audit — run-exec.mjs refuses a nested-Seatbelt run, so new notes say ok; failed appears in older notes only
 date_added: YYYY-MM-DD                                                   # cross-graph (log.md entry, note listings)
@@ -117,7 +142,7 @@ tags: [codex-review, <mode>]                                             # cross
 Body:
 
 - **Design / plan modes** — the validated Codex output (Verdict / Issues / Unresolved assumptions / Counter-questions), unchanged. The two required headings come from the rubric and Codex emits them directly.
-- **Code mode** — written by `scripts/write-note.mjs` from the runner's result object, not by hand. It renders `## Verdict`, `## Issues`, `## Checked` (each file the reviewer examined and how), an `## Incomplete coverage` section when `unreviewable_paths` or `unchecked_paths` is non-empty, and `## Unresolved assumptions` when present; the shared routing calls it with `--no-log` and prepends the log entry per "Log integration", and only an extension may let the writer prepend the entry itself. Do not compose this body manually; the writer refuses on a failed run and that gate is the point.
+- **Code mode** — written by `scripts/write-note.mjs` from the runner's result object, not by hand. The v2 body (the default) renders `## Verdict` (with the cap reasons when the final verdict differs), `## Confirmed findings`, `## Unverified findings` (missing evidence and next check), `## Scenarios` (id, status, expected source), `## Gaps and open questions`, `## Prior findings` (repair rounds only), `## Checked` (each file the reviewer examined and how), `## Incomplete coverage` when `unreviewable_paths` or `unchecked_paths` is non-empty, and `## Refuted`; empty Checked, Incomplete coverage and Refuted sections are left out. The v1 body (`--protocol v1`) renders `## Verdict`, `## Issues`, `## Checked`, `## Incomplete coverage` and `## Unresolved assumptions` when present. The writer also writes `<slug>.record.json`, the structured review record, before the note, and the frontmatter names it in `record:` and states the `protocol:`. The note's slug is taken when either `<slug>.md` or `<slug>.record.json` exists, so both files always share one name. The shared routing calls it with `--no-log` and prepends the log entry per "Log integration", and only an extension may let the writer prepend the entry itself. Do not compose this body manually; the writer refuses on a failed run and that gate is the point.
 - **Duel mode** — the synthesis produced by *Invocation — duel mode* Step 4 (`## Verdict` / `## Synthesis` / `## Convergence` / `## Divergence` / `## Discarded`), followed by `## Appendix A — Claude proposal` and `## Appendix B — Codex proposal`, each holding that generator's raw unedited proposal.
 
 **Never truncate the issue list after the fact.** The rubric caps at 10 issues upstream. If Codex returns more than 10:
@@ -168,6 +193,26 @@ Whoever later acts on the review (fixing the plan before presenting it, or decid
 - Every issue gets a line; `rejected` always carries a reason.
 - Reject a finding that rests on a repo the reviewer could not read only after checking the claim yourself.
 - Keep this exact line shape: tooling that mines review notes can then skip `#N rejected` issues, so a known-wrong finding is not learned from. Free-prose dispositions are not parsed.
+
+## Comparison with /code-review
+
+When a diff gets both a `codex-review` and a Claude `/code-review`, append `## Comparison` to the codex-review note: one line per distinct finding from either reviewer, in this shape:
+
+```markdown
+## Comparison
+
+- <codex id or -> | <claude #N or -> | both|codex-only|claude-only | accepted|rejected|open: <one-line defect>
+```
+
+- Two findings are `both` only when cause and consequence match.
+- `accepted` or `rejected` follows the user's decision, as in `## Disposition`. A finding still undecided is `open: <one-line defect>`.
+- Count across notes with one command. Write the notes root as the `Notes root:` path from CLAUDE.md:
+
+```bash
+rg -o "\| (both|codex-only|claude-only) \| accepted" "<that path>" -g "*codex-reviews/*.md" | sort | uniq -c
+```
+
+A rise in `claude-only | accepted` lines is the signal that the reviewer misses defects that `/code-review` finds. Judge a model or protocol change with this count in real use. Without a `Notes root:` line, count over the directory that holds the `codex-reviews` notes.
 
 ## Repeat rounds on the same target
 

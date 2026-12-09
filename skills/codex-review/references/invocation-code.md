@@ -23,18 +23,41 @@ node "${CLAUDE_SKILL_DIR}/scripts/run-code-review.mjs" prepare --base <branch> [
 node "${CLAUDE_SKILL_DIR}/scripts/run-code-review.mjs" prepare --commit <sha> [flags]
 ```
 
-`prepare` also takes the protocol and the intent:
+`prepare` also takes the protocol, the intent and the prior record:
 
 | flag | meaning |
 |---|---|
 | `--protocol v1\|v2` | review protocol (default `v2`): v2 uses `rubric-code-v2.md` and `code-review-output.v2.schema.json`; v1 keeps `rubric-code.md` and the v1 schema unchanged. Any other value is `[usage]`. |
 | `--intent <file>` | v2 only: text written before the code (ticket fields, acceptance criteria, spec excerpt, interface contract). A missing file aborts with `no_intent`; with `--protocol v1` it is `[usage]`. |
+| `--previous <record.json>` | v2 only, repair round: the `<slug>.record.json` of an earlier round. Refused with `previous_mismatch` (see "Repair target"); with `--protocol v1` it is `[usage]`. |
 
 `prepare` copies the intent file into the bundle and records `protocol` and
 `intent_sha256` in the manifest. `run` reads only the bundle copy and aborts with
 `bundle_tampered` when its hash differs; the source file is never read again, so
-editing it after `prepare` has no effect. `run` refuses `--protocol` and
-`--intent` with `[usage]`: the bundle already fixes both.
+editing it after `prepare` has no effect. `run` refuses `--protocol`,
+`--intent` and `--previous` with `[usage]`: the bundle already fixes all three.
+
+### Repair target
+
+`--previous` is prepare-only. `prepare` reads the record and refuses with
+`previous_mismatch` unless all of these hold:
+
+- the file is readable JSON with a known `record_version` and `protocol: v2`;
+- its `repo_root_commit` equals this repository's first root commit;
+- its `base_sha` is an ancestor of the current `HEAD`;
+- the target's base equals the record's `base_sha`. A repair round reviews
+  base → repair, so pass `--base <record base_sha>`, or `--uncommitted` while `HEAD`
+  is still that base. The refusal message names the `--base` value to use.
+
+The prior record's confirmed and unverified candidates, scenarios and gaps reach the
+prompt as structured fields, and validation then needs one `prior_findings` entry per
+prior confirmed or unverified candidate (`prior_findings_mismatch` otherwise).
+`prepare` copies the record into the bundle and stores its hash as
+`previous_record_sha256`; `run` aborts with `bundle_tampered` when the copy changed.
+When the record's `candidate_sha` is missing (an uncommitted review) or not an
+ancestor of `HEAD`, the body states "candidate not reconstructable or not under
+HEAD; reviewed base → repair only". Otherwise Codex may read
+`git diff <candidate> HEAD` itself.
 
 `prepare` resolves the target, builds the patch, and prints JSON:
 
@@ -111,7 +134,7 @@ itself, so a value cannot smuggle in `:(glob)` or an attribute selector.
 
 ## Writing the note
 
-The runner never writes. Pipe its result to the writer:
+The runner never writes. Save its result object to a file and pass it to the writer:
 
 ```bash
 node "${CLAUDE_SKILL_DIR}/scripts/write-note.mjs" \
@@ -129,6 +152,20 @@ prints the absolute note path with `logLine: null`, and the log entry (if any) i
 prepended per `## Log integration` in `SKILL.md`. Only a `codex-review extension:`
 file may omit `--no-log`, against a root that holds `log.md`; the writer then
 prepends the entry itself, all-or-nothing with the note.
+
+The writer writes two files that share one slug: `<slug>.record.json` (the result's
+`record`, pretty-printed) first, then `<slug>.md`, each through a temp file and a
+rename. The note frontmatter names the record in `record:` and carries `protocol:`.
+Consequences:
+
+- A slug is taken when either `<slug>.md` or `<slug>.record.json` exists, so a rerun
+  after a crash between the two writes takes `-2` for both. An orphan record is
+  harmless: nothing reads a record that no note names.
+- A failed note write removes the record. A failed log write (extension mode) removes
+  the note and the record. No note exists without its record.
+- A result with no `record` (from an older runner) is refused: rerun the review.
+- The JSON the writer prints holds `path` (the note) and `record` (the record file).
+  A repair round passes this record file to `prepare --previous`.
 
 `write-note.mjs` calls `write-decision.mjs` and **refuses to write when the run
 failed** or when routing is `unknown` without `--confirmed`. There is no override
@@ -167,12 +204,22 @@ compare across model families.
 
 All abort with a distinct code, write nothing, and never retry:
 
-`empty_patch`, `too_large`, `octopus_merge`, `git_failed`, `no_intent`, `bundle_tampered`,
-`model_not_allowed`, `model_fallback`, `model_unresolved`, `model_mismatch`,
+`empty_patch`, `too_large`, `octopus_merge`, `git_failed`, `no_intent`, `previous_mismatch`,
+`bundle_tampered`, `model_not_allowed`, `model_fallback`, `model_unresolved`, `model_mismatch`,
 `drift_before_run`, `drift_during_run`, `codex_failed`, `timeout`, `empty_output`,
 `invalid_json`, `schema_violation`, `protocol_mismatch`, `too_many_issues`,
 `verdict_mismatch`; v2 adds `duplicate_id`, `bad_reference`, `missing_evidence`,
-`ungapped`, `prior_findings_mismatch`.
+`ungapped`, `prior_findings_mismatch`. The v2 validation codes mean:
+
+| code | cause |
+|---|---|
+| `duplicate_id` | two scenarios, candidates or gaps share an id |
+| `bad_reference` | a `scenario_ids`, `scenario_id` or `candidate_id` names an id that does not exist |
+| `missing_evidence` | an `unverified` candidate has no `missing_evidence` |
+| `ungapped` | an `open` scenario or an `unverified` candidate is named by no gap |
+| `prior_findings_mismatch` | a repair round lacks a `prior_findings` entry for a prior confirmed or unverified candidate, or has one for an unknown id |
+| `verdict_mismatch` | the verdict disagrees with the confirmed candidates' severities |
+| `too_many_issues` | more than 10 confirmed plus unverified candidates |
 
 `codex_failed` (for example "Selected model is at capacity") and `timeout` (Codex
 ran past 900 s and was killed; env `CXR_RUN_TIMEOUT_MS` overrides) keep the bundle and
