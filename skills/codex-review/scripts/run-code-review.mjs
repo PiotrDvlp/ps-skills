@@ -253,6 +253,7 @@ async function cmdRun(args) {
       patch,
       context,
       intent,
+      protocol,
     });
     const promptPath = join(bundle, 'prompt.md');
     writeFileSync(promptPath, prompt);
