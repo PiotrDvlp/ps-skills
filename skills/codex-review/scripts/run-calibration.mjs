@@ -21,6 +21,7 @@
 //
 // Flags: --filter <id>  only one fixture | --model <m> (default DEFAULT_MODEL)
 //        --deep  xhigh effort | --threshold <recall>  exit 1 if recall < threshold
+//        --protocol v1|v2  review protocol (default: the runner's default)
 //        --keep-artifacts  keep tmp fixture repos and bundles
 //
 // Exit codes: 0 = run completed (calibration is measurement; the report is the output)
@@ -32,7 +33,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { argv as procArgv } from 'node:process';
-import { DEFAULT_MODEL } from './code-review-core.mjs';
+import { DEFAULT_MODEL, PROTOCOLS } from './code-review-core.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const RUNNER = join(HERE, 'run-code-review.mjs');
@@ -68,11 +69,28 @@ function spawnRunner(args) {
   return { status: r.status, stdout: r.stdout, stderr: r.stderr };
 }
 
+/** Candidates for scoring: v2 record candidates as-is; every v1 issue as a confirmed candidate with text = title + body. */
+export function candidatesFromRecord(record) {
+  if (record?.protocol === 'v2') {
+    return record.result.candidates.map((c) => ({
+      status: c.status,
+      severity: c.severity,
+      text: [c.title, c.trigger, c.actual, c.impact].filter((t) => typeof t === 'string' && t !== '').join('\n'),
+    }));
+  }
+  if (record?.protocol === 'v1') {
+    return record.result.issues.map((i) => ({ status: 'confirmed', severity: i.severity, text: `${i.title}\n${i.body}` }));
+  }
+  throw new Error(`record has unknown protocol ${record?.protocol}`);
+}
+
 /** prepare + run one fixture through the real two-phase runner. Returns a score entry. */
-export function reviewFixture(fixture, { model = DEFAULT_MODEL, deep = false, keep = false }) {
+export function reviewFixture(fixture, { model = DEFAULT_MODEL, deep = false, keep = false, protocol = null }) {
   const materialized = materializeFixture(join(CALIB_DIR, fixture.id));
   try {
-    const prep = spawnRunner(['prepare', '--uncommitted', '--protocol', 'v1', '--repo', materialized.dir]);
+    const prepArgs = ['prepare', '--uncommitted', '--repo', materialized.dir];
+    if (protocol) prepArgs.push('--protocol', protocol);
+    const prep = spawnRunner(prepArgs);
     if (prep.status !== 0) {
       return { id: fixture.id, expected_verdict: fixture.expected_verdict, error: prep.stderr.trim() || 'prepare failed' };
     }
@@ -92,29 +110,12 @@ export function reviewFixture(fixture, { model = DEFAULT_MODEL, deep = false, ke
       reviewer_verdict: out.reviewer_verdict,
       issue_count: out.issue_count,
       review_depth: out.frontmatter?.review_depth ?? null,
-      issues: parseIssues(out.body),
+      candidates: candidatesFromRecord(out.record),
       body: out.body,
     };
   } finally {
     if (!keep) materialized.cleanup();
   }
-}
-
-/** Extract structured issues from the rendered body — `1. [WARNING] title — path:line`. Best-effort. */
-function parseIssues(body) {
-  const issues = [];
-  let current = null;
-  for (const line of (body || '').split('\n')) {
-    const m = line.match(/^\d+\. \[([A-Z]+)\]\s*(.*)$/);
-    if (m && ['BLOCKER', 'WARNING', 'SUGGESTION'].includes(m[1])) {
-      if (current) issues.push(current);
-      current = { severity: m[1], text: `${m[1]}: ${m[2]}` };
-    } else if (current && line.trim()) {
-      current.text += ' ' + line.trim();
-    }
-  }
-  if (current) issues.push(current);
-  return issues;
 }
 
 // ---------------------------------------------------------------------------
@@ -123,13 +124,15 @@ function parseIssues(body) {
 
 /**
  * Confusion-matrix scoring over review outcomes.
- * entries: [{ id, expected_verdict, final_verdict?, error? }]
+ * entries: [{ id, expected_verdict, final_verdict?, candidates?, error? }]
  * flagged = final_verdict !== 'PASS'; should = expected_verdict !== 'PASS'.
+ * unsupportedConfirmations = confirmed candidates on clean fixtures.
  */
 export function scoreCalibration(entries) {
   const byId = {};
   const matrix = { tp: 0, fn: 0, fp: 0, tn: 0 };
   const errors = [];
+  let unsupportedConfirmations = 0;
   for (const e of entries) {
     if (e.error) {
       errors.push(e);
@@ -138,6 +141,7 @@ export function scoreCalibration(entries) {
     }
     const flagged = e.final_verdict !== 'PASS';
     const should = e.expected_verdict !== 'PASS';
+    if (!should) unsupportedConfirmations += (e.candidates ?? []).filter((c) => c.status === 'confirmed').length;
     const cell = should ? (flagged ? 'tp' : 'fn') : (flagged ? 'fp' : 'tn');
     matrix[cell]++;
     byId[e.id] = {
@@ -154,31 +158,35 @@ export function scoreCalibration(entries) {
     cleanPassRate: tn + fp > 0 ? tn / (tn + fp) : null,
     flaggedCount: tp + fp,
     shouldFlagCount: tp + fn,
+    unsupportedConfirmations,
     errors,
   };
 }
 
 /**
  * Defect-level attribution: for each fixture, which planted defects did the findings
- * mention? Keyword match on issue text (case-insensitive) — a heuristic, not proof:
- * a finding that names the exact boundary value or the throwing call is credited.
+ * mention? Keyword match on CONFIRMED candidate text (case-insensitive) — a heuristic,
+ * not proof: a finding that names the exact boundary value or the throwing call is credited.
  */
 export function defectFindings(entries, fixtures) {
   const out = {};
   for (const fixture of fixtures) {
     const entry = entries.find((e) => e.id === fixture.id);
-    if (!entry || entry.error || !entry.issues) {
-      out[fixture.id] = { found: [], missing: fixture.defects.map((d) => d.keyword), total: fixture.defects.length };
+    if (!entry || entry.error || !entry.candidates) {
+      out[fixture.id] = {
+        found: [], missing: fixture.defects.map((d) => d.keyword), total: fixture.defects.length,
+        defectFound: fixture.defects.length > 0 ? false : null,
+      };
       continue;
     }
-    const hay = entry.issues.map((i) => `${i.severity}: ${i.text}`).join('\n').toLowerCase();
+    const hay = entry.candidates.filter((c) => c.status === 'confirmed').map((c) => c.text).join('\n').toLowerCase();
     const found = [];
     const missing = [];
     for (const d of fixture.defects) {
       if (hay.includes(d.keyword.toLowerCase())) found.push(d.keyword);
       else missing.push(d.keyword);
     }
-    out[fixture.id] = { found, missing, total: fixture.defects.length };
+    out[fixture.id] = { found, missing, total: fixture.defects.length, defectFound: fixture.defects.length > 0 ? found.length > 0 : null };
   }
   return out;
 }
@@ -201,7 +209,7 @@ function renderReport(score, defects) {
     const mark = cell.cell === 'tp' ? 'TP' : cell.cell === 'fn' ? 'FN' : cell.cell === 'fp' ? 'FP' : 'TN';
     const d = defects[id];
     const defectNote = d && d.total > 0
-      ? ` | defects ${d.found.length}/${d.total} found${d.missing.length ? ` (missing: ${d.missing.join(', ')})` : ''}`
+      ? ` | defect ${d.defectFound ? 'FOUND' : 'MISSED'}: ${d.found.length}/${d.total} keywords${d.missing.length ? ` (missing: ${d.missing.join(', ')})` : ''}`
       : '';
     const depth = cell.review_depth
       ? ` | depth ${cell.review_depth.tool_calls} calls, ${cell.review_depth.reasoning_output_tokens} reasoning tokens`
@@ -209,6 +217,8 @@ function renderReport(score, defects) {
     lines.push(`  ${id}: expected ${cell.expected_verdict}, got ${cell.final_verdict} [${mark}]${defectNote}${depth}`);
   }
   const { tp, fn, fp, tn } = score.matrix;
+  const buggy = Object.values(defects).filter((d) => d.defectFound !== null);
+  const foundCount = buggy.filter((d) => d.defectFound).length;
   return [
     'CALIBRATION REPORT',
     '',
@@ -218,6 +228,9 @@ function renderReport(score, defects) {
     `  recall (flagged what should be flagged):   ${pct(score.recall)}`,
     `  precision (flagged what should not be):    ${pct(score.precision)}`,
     `  clean pass rate:                           ${pct(score.cleanPassRate)}`,
+    buggy.length ? `  planted defects found (confirmed candidates): ${foundCount}/${buggy.length}` : '',
+    `  false positives (clean fixtures not PASS): ${fp}`,
+    `  unsupported confirmations (confirmed on clean fixtures): ${score.unsupportedConfirmations}`,
     score.errors.length ? `  errors: ${score.errors.length} fixture(s) failed to review` : '',
   ].filter((l) => l !== '').join('\n');
 }
@@ -226,7 +239,7 @@ function usage() {
   process.stderr.write(`run-calibration.mjs — measure the Codex reviewer against known-verdict diffs
 
 Usage:
-  node scripts/run-calibration.mjs run [--filter <id>] [--model <m>] [--deep] [--threshold <recall>] [--keep-artifacts]
+  node scripts/run-calibration.mjs run [--filter <id>] [--model <m>] [--deep] [--protocol v1|v2] [--threshold <recall>] [--keep-artifacts]
   node scripts/run-calibration.mjs dry-run [--filter <id>] [--keep-artifacts]
 
   run       materialize each fixture, review it with the real Codex CLI (two-phase
@@ -236,6 +249,7 @@ Usage:
   --filter <id>       review one fixture only
   --model <m>         default ${DEFAULT_MODEL}
   --deep              xhigh reasoning effort
+  --protocol <p>      v1 or v2 (default: the runner's default)
   --threshold <r>     exit 1 when recall < r (e.g. 0.75)
   --keep-artifacts    keep throwaway fixture repos and bundles
 
@@ -262,6 +276,10 @@ if (isMain()) {
     };
     const filter = value('filter');
     const model = value('model') ?? DEFAULT_MODEL;
+    const protocol = value('protocol') ?? null;
+    if (protocol !== null && !(protocol in PROTOCOLS)) {
+      throw new Error(`--protocol must be ${Object.keys(PROTOCOLS).join(' or ')} (got ${protocol})`);
+    }
     const deep = rest.includes('--deep');
     const keep = rest.includes('--keep-artifacts');
     const rawThreshold = value('threshold');
@@ -289,7 +307,7 @@ if (isMain()) {
       process.exit(0);
     }
 
-    const entries = fixtures.map((f) => reviewFixture(f, { model, deep, keep }));
+    const entries = fixtures.map((f) => reviewFixture(f, { model, deep, keep, protocol }));
     const score = scoreCalibration(entries);
     const defects = defectFindings(entries, fixtures);
     process.stdout.write(renderReport(score, defects) + '\n');

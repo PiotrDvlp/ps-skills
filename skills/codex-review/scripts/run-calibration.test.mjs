@@ -6,9 +6,9 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  loadManifest, materializeFixture, scoreCalibration, defectFindings, exitCodeFor, reviewFixture,
+  loadManifest, materializeFixture, scoreCalibration, defectFindings, exitCodeFor, reviewFixture, candidatesFromRecord,
 } from './run-calibration.mjs';
-import { makeFakeCodex, goodResult } from './test-helpers.mjs';
+import { makeFakeCodex, goodResult, goodResultV2 } from './test-helpers.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SCRIPT = join(HERE, 'run-calibration.mjs');
@@ -120,7 +120,7 @@ test('scoreCalibration excludes errored fixtures from the matrix but lists them'
   assert.equal(s.byId.b.error, 'codex_failed: boom');
 });
 
-test('defectFindings credits keywords found in issue text, case-insensitively', () => {
+test('defectFindings credits keywords found in candidate text, case-insensitively', () => {
   const fixtures = [
     { id: 'x', defects: [{ keyword: 'null' }, { keyword: 'boundary' }] },
     { id: 'y', defects: [{ keyword: 'swallow' }] },
@@ -128,7 +128,7 @@ test('defectFindings credits keywords found in issue text, case-insensitively', 
   const entries = [
     {
       id: 'x', expected_verdict: 'NEEDS-WORK', final_verdict: 'NEEDS-WORK',
-      issues: [{ severity: 'WARNING', text: 'WARNING: unhandled NULL guard — discountPrice may be null' }],
+      candidates: [{ status: 'confirmed', severity: 'WARNING', text: 'unhandled NULL guard — discountPrice may be null' }],
     },
     { id: 'y', expected_verdict: 'NEEDS-WORK', error: 'codex_failed' },
   ];
@@ -138,6 +138,84 @@ test('defectFindings credits keywords found in issue text, case-insensitively', 
   assert.equal(d.x.total, 2);
   assert.deepEqual(d.y.found, [], 'errored fixture credits nothing');
   assert.deepEqual(d.y.missing, ['swallow']);
+});
+
+const v2Candidate = (over = {}) => ({
+  id: 'C1', scenario_ids: ['S1'], severity: 'WARNING', title: 'Null discount', path: 'cart.js', side: 'new', line: 4,
+  trigger: 'discountPrice is null', expected: 'no throw', expected_source: { kind: 'inferred-from-patch', ref: null },
+  actual: 'null.toFixed throws', impact: 'cart page crashes', verification: 'static-trace', status: 'confirmed',
+  missing_evidence: null, ...over,
+});
+
+test('scoring/ v1 issues count as confirmed candidates', () => {
+  const record = {
+    protocol: 'v1',
+    result: { issues: [{ severity: 'WARNING', title: 'Unguarded discount', body: 'discountPrice.toFixed throws when null' }] },
+  };
+  const candidates = candidatesFromRecord(record);
+  assert.deepEqual(candidates, [{
+    status: 'confirmed', severity: 'WARNING', text: 'Unguarded discount\ndiscountPrice.toFixed throws when null',
+  }]);
+  const fixtures = [{ id: 'x', defects: [{ keyword: 'toFixed' }] }];
+  const d = defectFindings([{ id: 'x', candidates }], fixtures);
+  assert.deepEqual(d.x.found, ['toFixed']);
+  assert.deepEqual(d.x.missing, []);
+});
+
+test('scoring/ v2 candidate text joins title, trigger, actual and impact', () => {
+  const [c] = candidatesFromRecord({ protocol: 'v2', result: { candidates: [v2Candidate()] } });
+  assert.equal(c.status, 'confirmed');
+  assert.equal(c.severity, 'WARNING');
+  assert.equal(c.text, 'Null discount\ndiscountPrice is null\nnull.toFixed throws\ncart page crashes');
+});
+
+test('scoring/ unverified v2 candidate earns no defect credit', () => {
+  const candidates = candidatesFromRecord({
+    protocol: 'v2',
+    result: { candidates: [v2Candidate({ status: 'unverified', missing_evidence: 'depends on config' })] },
+  });
+  const fixtures = [{ id: 'x', defects: [{ keyword: 'toFixed' }] }];
+  const d = defectFindings([{ id: 'x', candidates }], fixtures);
+  assert.deepEqual(d.x.found, []);
+  assert.deepEqual(d.x.missing, ['toFixed']);
+});
+
+test('scoring/ refuted v2 candidate earns no defect credit', () => {
+  const candidates = candidatesFromRecord({
+    protocol: 'v2',
+    result: { candidates: [v2Candidate({ status: 'refuted', missing_evidence: 'guarded upstream' })] },
+  });
+  const d = defectFindings([{ id: 'x', candidates }], [{ id: 'x', defects: [{ keyword: 'toFixed' }] }]);
+  assert.deepEqual(d.x.found, []);
+});
+
+test('scoring/ one confirmed candidate matching any keyword finds the defect', () => {
+  const candidates = [{ status: 'confirmed', severity: 'BLOCKER', text: 'the boundary at 100 is off by one' }];
+  const d = defectFindings([{ id: 'x', candidates }], [{ id: 'x', defects: [{ keyword: 'boundary' }, { keyword: 'toFixed' }] }]);
+  assert.deepEqual(d.x.found, ['boundary']);
+  assert.deepEqual(d.x.missing, ['toFixed']);
+  assert.equal(d.x.defectFound, true);
+});
+
+test('scoring/ clean fixture with non-PASS final verdict counts as FP', () => {
+  const s = scoreCalibration([
+    {
+      id: 'clean-a', expected_verdict: 'PASS', final_verdict: 'NEEDS-WORK',
+      candidates: [{ status: 'unverified', severity: 'WARNING', text: 'x' }],
+    },
+  ]);
+  assert.equal(s.matrix.fp, 1);
+  assert.equal(s.byId['clean-a'].cell, 'fp');
+});
+
+test('scoring/ unsupported confirmations count confirmed candidates on clean fixtures only', () => {
+  const confirmed = { status: 'confirmed', severity: 'WARNING', text: 'x' };
+  const s = scoreCalibration([
+    { id: 'clean-a', expected_verdict: 'PASS', final_verdict: 'NEEDS-WORK', candidates: [confirmed, confirmed, { status: 'refuted', severity: 'WARNING', text: 'y' }] },
+    { id: 'clean-b', expected_verdict: 'PASS', final_verdict: 'PASS', candidates: [] },
+    { id: 'buggy-a', expected_verdict: 'NEEDS-WORK', final_verdict: 'NEEDS-WORK', candidates: [confirmed] },
+  ]);
+  assert.equal(s.unsupportedConfirmations, 2);
 });
 
 test('exitCodeFor applies the threshold and surfaces errors', () => {
@@ -171,7 +249,7 @@ test('dry-run --filter prepares a single fixture', () => {
 });
 
 test('reviewFixture with keep reaches the runner with a flag it accepts', () => {
-  const fake = makeFakeCodex({ json: goodResult() });
+  const fake = makeFakeCodex({ json: goodResultV2() });
   const privateTmp = mkdtempSync(join(tmpdir(), 'cxr-caltest-'));
   const saved = { PATH: process.env.PATH, TMPDIR: process.env.TMPDIR };
   process.env.PATH = `${fake.dir}:${saved.PATH}`;
@@ -181,11 +259,40 @@ test('reviewFixture with keep reaches the runner with a flag it accepts', () => 
     assert.equal(entry.error, undefined, entry.error);
     assert.ok(entry.final_verdict);
     assert.ok(readdirSync(privateTmp).some((n) => n.startsWith('cxr-bundle-')), 'keep must retain the bundle');
+    assert.deepEqual(entry.candidates, []);
   } finally {
     for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
     rmSync(privateTmp, { recursive: true, force: true });
     fake.cleanup();
   }
+});
+
+test('reviewFixture passes --protocol through to the runner', () => {
+  const fake = makeFakeCodex({ json: goodResult({
+    verdict: 'NEEDS-WORK',
+    issues: [{ severity: 'WARNING', title: 'Bad operator', body: 'the comparison is off by one', path: 'lib.js', side: 'new', line: 1 }],
+  }) });
+  const privateTmp = mkdtempSync(join(tmpdir(), 'cxr-caltest-'));
+  const saved = { PATH: process.env.PATH, TMPDIR: process.env.TMPDIR };
+  process.env.PATH = `${fake.dir}:${saved.PATH}`;
+  process.env.TMPDIR = privateTmp;
+  try {
+    const entry = reviewFixture(loadManifest().fixtures[0], { protocol: 'v1' });
+    assert.equal(entry.error, undefined, entry.error);
+    assert.equal(entry.candidates.length, 1);
+    assert.equal(entry.candidates[0].status, 'confirmed');
+    assert.match(entry.candidates[0].text, /off by one/);
+  } finally {
+    for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    rmSync(privateTmp, { recursive: true, force: true });
+    fake.cleanup();
+  }
+});
+
+test('CLI refuses an unknown --protocol', () => {
+  const r = spawnSync('node', [SCRIPT, 'dry-run', '--protocol', 'v9'], { encoding: 'utf8' });
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /--protocol/);
 });
 
 test('CLI refuses unknown commands and malformed thresholds', () => {
