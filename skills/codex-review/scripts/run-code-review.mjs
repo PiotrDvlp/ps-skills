@@ -25,7 +25,7 @@ import {
   assemblePrompt, renderBody, validateModel, resolveModelFromOutput, DEFAULT_MODEL,
   sha256, git, ReviewError, SOFT_WARN_BYTES, HARD_REFUSE_BYTES, CODEX_TIMEOUT_MS,
   PROTOCOLS, DEFAULT_PROTOCOL, validateSemanticsV2, deriveFinalVerdictV2, findUnanchoredCandidates, renderBodyV2,
-  buildRecord, targetShas,
+  buildRecord, targetShas, checkPrevious,
 } from './code-review-core.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -33,6 +33,8 @@ const REFERENCES = join(HERE, '..', 'references');
 const SCHEMA_FILES = { v1: 'code-review-output.schema.json', v2: 'code-review-output.v2.schema.json' };
 const RUBRIC_FILES = { v1: 'rubric-code.md', v2: 'rubric-code-v2.md' };
 const INTENT_FILE = 'intent.md';
+const PREVIOUS_FILE = 'previous.record.json';
+const REPAIR_NOTE = 'candidate not reconstructable or not under HEAD; reviewed base → repair only';
 const BUNDLE_PREFIX = 'cxr-bundle-';
 const BUNDLE_TTL_MS = 24 * 60 * 60 * 1000;
 const RETRYABLE_CODES = new Set(['codex_failed', 'timeout']);
@@ -67,6 +69,7 @@ function parseArgs(argv) {
       case '--context': out.context = next(); break;
       case '--protocol': out.protocol = next(); break;
       case '--intent': out.intent = next(); break;
+      case '--previous': out.previous = next(); break;
       default: die('usage', `unknown argument ${a}`);
     }
   }
@@ -107,6 +110,7 @@ function cmdPrepare(args) {
   const protocol = args.protocol ?? DEFAULT_PROTOCOL;
   if (!(protocol in PROTOCOLS)) die('usage', `--protocol must be ${Object.keys(PROTOCOLS).join(' or ')}`);
   if (args.intent && protocol === 'v1') die('usage', '--intent needs --protocol v2');
+  if (args.previous && protocol === 'v1') die('usage', '--previous needs --protocol v2');
 
   const bundle = mkdtempSync(join(tmpdir(), BUNDLE_PREFIX));
   chmodSync(bundle, 0o700);
@@ -116,6 +120,17 @@ function cmdPrepare(args) {
     if (args.intent) {
       if (!existsSync(args.intent)) throw new ReviewError('no_intent', `--intent ${args.intent} does not exist`);
       intent = readFileSync(args.intent);
+    }
+    let previous = null;
+    if (args.previous) {
+      let recordBytes, record;
+      try {
+        recordBytes = readFileSync(args.previous);
+        record = JSON.parse(recordBytes.toString('utf8'));
+      } catch (e) {
+        throw new ReviewError('previous_mismatch', `--previous ${args.previous} is unreadable or not JSON: ${e.message}`);
+      }
+      previous = { bytes: recordBytes, record, ...checkPrevious(repoRoot, record) };
     }
     const target = resolveTarget(repoRoot, selector);
     const patch = buildPatch(repoRoot, target, scope, { tmpDir: bundle });
@@ -133,6 +148,7 @@ function cmdPrepare(args) {
 
     writeFileSync(join(bundle, 'patch.diff'), patch);
     if (intent) writeFileSync(join(bundle, INTENT_FILE), intent);
+    if (previous) writeFileSync(join(bundle, PREVIOUS_FILE), previous.bytes);
     const manifest = {
       protocol,
       protocol_version: PROTOCOLS[protocol],
@@ -154,6 +170,8 @@ function cmdPrepare(args) {
       state_digest_prepare: stateDigest(repoRoot),
       rubric_sha256: sha256(readFileSync(join(REFERENCES, RUBRIC_FILES[protocol]))),
       intent_sha256: intent ? sha256(intent) : null,
+      previous_record_sha256: previous ? sha256(previous.bytes) : null,
+      previous_candidate_sha: previous?.candidateOnHead ? previous.record.candidate_sha : null,
     };
     writeFileSync(join(bundle, 'manifest.json'), JSON.stringify(manifest, null, 2));
 
@@ -198,7 +216,7 @@ async function cmdRun(args) {
   const bundle = args.bundle;
   if (!bundle || !existsSync(bundle)) die('no_bundle', `--bundle <dir> is required and must exist (got ${bundle})`);
   if (!isBundle(bundle)) die('not_a_bundle', `${bundle} was not made by prepare; refusing to use or delete it`);
-  if (args.protocol || args.intent) die('usage', '--protocol and --intent belong to prepare');
+  if (args.protocol || args.intent || args.previous) die('usage', '--protocol, --intent and --previous belong to prepare');
 
   const cleanup = () => { if (!args.keep) rmSync(bundle, { recursive: true, force: true }); };
   const onSignal = () => { cleanup(); process.exit(130); };
@@ -229,6 +247,15 @@ async function cmdRun(args) {
       }
       intent = intentBytes.toString('utf8');
     }
+    let previous = null;
+    if (manifest.previous_record_sha256) {
+      const previousPath = join(bundle, PREVIOUS_FILE);
+      const previousBytes = existsSync(previousPath) ? readFileSync(previousPath) : null;
+      if (!previousBytes || sha256(previousBytes) !== manifest.previous_record_sha256) {
+        throw new ReviewError('bundle_tampered', `${PREVIOUS_FILE} is missing or differs from the manifest hash`);
+      }
+      previous = JSON.parse(previousBytes.toString('utf8'));
+    }
 
     const model = validateModel(args.model ?? DEFAULT_MODEL);
 
@@ -249,10 +276,12 @@ async function cmdRun(args) {
         target_resolved: manifest.target_resolved,
         scope: manifest.scope,
         diff_sha256: manifest.diff_sha256,
+        ...(previous ? { previous_candidate_sha: manifest.previous_candidate_sha } : {}),
       },
       patch,
       context,
       intent,
+      previous,
       protocol,
     });
     const promptPath = join(bundle, 'prompt.md');
@@ -309,7 +338,7 @@ async function cmdRun(args) {
     // Layer 1 locally too: the fake-codex test adapter cannot enforce a remote
     // schema, so without this the schema contract would be untested.
     validateAgainstSchema(parsed, JSON.parse(readFileSync(schemaPath, 'utf8')));
-    if (protocol === 'v2') validateSemanticsV2(parsed);
+    if (protocol === 'v2') validateSemanticsV2(parsed, { previous });
     else validateSemantics(parsed);
     const { citations, renames } = parsePatch(patch);
     const unanchored = protocol === 'v2' ? findUnanchoredCandidates(parsed, citations) : findUnanchoredIssues(parsed, citations);
@@ -334,7 +363,9 @@ async function cmdRun(args) {
       ({ finalVerdict, capReasons } = deriveFinalVerdictV2(parsed, {
         unreviewablePaths: manifest.unreviewable_paths, uncheckedPaths: unchecked,
       }));
-      body = renderBodyV2(parsed, { finalVerdict, capReasons }, coverage);
+      body = renderBodyV2(parsed, { finalVerdict, capReasons }, {
+        ...coverage, repairNote: previous && !manifest.previous_candidate_sha ? REPAIR_NOTE : null,
+      });
       unanchoredRefs = unanchored.map((n) => parsed.candidates[n].id);
       issueCount = parsed.candidates.filter((c) => c.status !== 'refuted').length;
     } else {
@@ -350,7 +381,11 @@ async function cmdRun(args) {
       protocol,
       result: parsed,
       derived: { final_verdict: finalVerdict, cap_reasons: capReasons, unanchored: unanchoredRefs, unchecked_paths: unchecked },
-      inputs: { intent_sha256: manifest.intent_sha256 ?? null, context_sha256: context === null ? null : sha256(context) },
+      inputs: {
+        intent_sha256: manifest.intent_sha256 ?? null,
+        context_sha256: context === null ? null : sha256(context),
+        previous_record_sha256: manifest.previous_record_sha256 ?? null,
+      },
       run: { model_resolved: modelResolved, reasoning_effort: reasoningEffort, duration_ms: durationMs },
     });
     const depth = readRunDepth(stdout, stderr,

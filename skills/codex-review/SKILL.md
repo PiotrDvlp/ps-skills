@@ -179,6 +179,18 @@ Before deciding on another round for a target that already has a review note (sa
 
 Why: one plan review ran 5 rounds and 36 issues, still BLOCKER at round 5, with the same three themes recurring every round; every finding was acted on, so the cost was rounds, not false positives.
 
+### Code repair rounds (`--previous`)
+
+A code round after a fix re-reviews the repaired revision against the earlier round's record: pass `--previous <slug>.record.json` to `prepare` (protocol v2 only). `prepare` refuses the record with `previous_mismatch` unless it is a v2 record from this repository whose base is an ancestor of `HEAD`. When the reviewed candidate is uncommitted or no longer under `HEAD`, the note says "candidate not reconstructable or not under HEAD; reviewed base → repair only".
+
+- Where a case is executable, run it on the candidate and on the repair, and pass both results through `--context`.
+- **Close the review** when no confirmed BLOCKER persists, the required checks pass, and every remaining material gap has its impact, verification gap, owner and decision under `## Remaining risks`.
+- `## Remaining risks` holds one line per material gap, in a fixed shape like `## Disposition`:
+  - `- G2 accepted-by <person> <date>: <decision>`
+  - `- G2 open: <next step>`
+- A time limit can end the review. An open material gap then still needs the user's explicit release decision; do not record `accepted-by` without it.
+- The next repair round reads the prior gaps from the record, not from these lines.
+
 ## Boundaries
 
 - Do not auto-fix any issue Codex raises. Apply is a separate concern.

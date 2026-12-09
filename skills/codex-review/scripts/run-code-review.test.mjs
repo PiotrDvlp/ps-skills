@@ -8,6 +8,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
 
 import { makeRepo, write, commitAll, makeFakeCodex, goodResult, goodResultV2 } from './test-helpers.mjs';
 import { decideWrite } from './write-decision.mjs';
@@ -199,6 +200,147 @@ test('v2/ intent source edited after prepare has no effect', () => {
   assert.equal(prompt.includes('edited after prepare'), false);
   assert.match(JSON.parse(res.stdout).record.intent_sha256, /^[0-9a-f]{64}$/);
   fake.cleanup(); intent.cleanup(); r.cleanup();
+});
+
+test('v2/ context reaches a v2 prompt delimited', () => {
+  const r = dirtyRepo();
+  const ctx = intentFile('npm test: 12 passed\n');
+  const prep = JSON.parse(runner('prepare', ['--uncommitted', '--repo', r.dir]).stdout);
+  const stdinCopy = join(mkdtempSync(join(tmpdir(), 'cxr-stdin-')), 'prompt.md');
+  const fake = makeFakeCodex({ stdinCopy, json: goodResultV2() });
+  const res = runner('run', ['--bundle', prep.bundle, '--context', ctx.path], { fakeDir: fake.dir });
+  assert.equal(res.status, 0, res.stderr);
+  const prompt = readFileSync(stdinCopy, 'utf8');
+  assert.match(prompt, /<<<CONTEXT-([0-9a-f]{16})>>>\nnpm test: 12 passed\n<<<END-CONTEXT-\1>>>/);
+  fake.cleanup(); ctx.cleanup(); r.cleanup();
+});
+
+// ---------------------------------------------------------------- repair/
+
+const priorCandidate = () => candidate({ id: 'C1', severity: 'WARNING', title: 'prior null guard missing' });
+const priorResult = () => goodResultV2({ verdict: 'NEEDS-WORK', candidates: [priorCandidate()] });
+
+function committedRepo() {
+  const r = makeRepo();
+  write(r.dir, 'a.txt', 'v1\n');
+  commitAll(r.g, 'root');
+  write(r.dir, 'a.txt', 'v2\n');
+  commitAll(r.g, 'candidate');
+  return r;
+}
+
+/** Reviews HEAD as a first round and saves its record outside the repo. */
+function firstRound(r) {
+  const prep = JSON.parse(runner('prepare', ['--commit', 'HEAD', '--repo', r.dir]).stdout);
+  const fake = makeFakeCodex({ json: priorResult() });
+  const res = runner('run', ['--bundle', prep.bundle], { fakeDir: fake.dir });
+  fake.cleanup();
+  assert.equal(res.status, 0, res.stderr);
+  const dir = mkdtempSync(join(tmpdir(), 'cxr-prior-'));
+  const path = join(dir, 'round-1.record.json');
+  writeFileSync(path, JSON.stringify(JSON.parse(res.stdout).record, null, 2) + '\n');
+  return { path, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
+}
+
+const repairResult = (priorFindings) => goodResultV2({ prior_findings: priorFindings });
+const resolvedC1 = [{ prior_id: 'C1', status: 'resolved', evidence: 'a.txt:1 now guards the null' }];
+
+test('repair/ valid previous record reaches the prompt', () => {
+  const r = committedRepo();
+  const prior = firstRound(r);
+  write(r.dir, 'a.txt', 'v3\n');
+  commitAll(r.g, 'repair');
+
+  const prepare = () => JSON.parse(
+    runner('prepare', ['--commit', 'HEAD', '--previous', prior.path, '--repo', r.dir]).stdout);
+  const missing = makeFakeCodex({ json: repairResult([]) });
+  const rejected = runner('run', ['--bundle', prepare().bundle], { fakeDir: missing.dir });
+  assert.notEqual(rejected.status, 0, 'a repair run without a prior_findings entry must fail');
+  assert.match(rejected.stderr, /\[prior_findings_mismatch\]/);
+
+  const stdinCopy = join(mkdtempSync(join(tmpdir(), 'cxr-stdin-')), 'prompt.md');
+  const fake = makeFakeCodex({ stdinCopy, json: repairResult(resolvedC1) });
+  const res = runner('run', ['--bundle', prepare().bundle], { fakeDir: fake.dir });
+  assert.equal(res.status, 0, res.stderr);
+  const prompt = readFileSync(stdinCopy, 'utf8');
+  const block = prompt.match(/<<<PRIOR-([0-9a-f]{16})>>>\n([\s\S]*?)\n<<<END-PRIOR-\1>>>/);
+  assert.ok(block, 'the prompt holds a delimited prior record');
+  assert.equal(JSON.parse(block[2]).candidates[0].id, 'C1');
+  assert.ok(prompt.includes('prior null guard missing'));
+
+  const out = JSON.parse(res.stdout);
+  const priorBytes = readFileSync(prior.path);
+  assert.equal(out.record.previous_record_sha256, createHash('sha256').update(priorBytes).digest('hex'));
+  assert.match(out.body, /## Prior findings\n\n- C1 resolved/);
+  assert.doesNotMatch(out.body, /candidate not reconstructable/);
+  missing.cleanup(); fake.cleanup(); prior.cleanup(); r.cleanup();
+});
+
+test('repair/ candidate not under HEAD is stated in the body', () => {
+  const r = committedRepo();
+  const prior = firstRound(r);
+  write(r.dir, 'a.txt', 'v2 amended\n');
+  r.g('commit', '-qa', '--amend', '-m', 'candidate rewritten');
+  write(r.dir, 'a.txt', 'v3\n');
+  commitAll(r.g, 'repair');
+
+  const prepRes = runner('prepare', ['--commit', 'HEAD', '--previous', prior.path, '--repo', r.dir]);
+  assert.equal(prepRes.status, 0, prepRes.stderr);
+  const fake = makeFakeCodex({ json: repairResult(resolvedC1) });
+  const res = runner('run', ['--bundle', JSON.parse(prepRes.stdout).bundle], { fakeDir: fake.dir });
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(JSON.parse(res.stdout).body,
+    /candidate not reconstructable or not under HEAD; reviewed base → repair only/);
+  fake.cleanup(); prior.cleanup(); r.cleanup();
+});
+
+test('repair/ previous with protocol v1 is a usage error', () => {
+  const r = committedRepo();
+  const prior = firstRound(r);
+  const res = runner('prepare', ['--commit', 'HEAD', '--protocol', 'v1', '--previous', prior.path, '--repo', r.dir]);
+  assert.notEqual(res.status, 0);
+  assert.match(res.stderr, /^\[usage\] --previous needs --protocol v2/);
+  const prep = JSON.parse(runner('prepare', ['--commit', 'HEAD', '--repo', r.dir]).stdout);
+  const run = runner('run', ['--bundle', prep.bundle, '--previous', prior.path]);
+  assert.match(run.stderr, /^\[usage\] .*--previous.* belong to prepare/);
+  rmSync(prep.bundle, { recursive: true, force: true });
+  prior.cleanup(); r.cleanup();
+});
+
+test('repair/ unreadable or foreign previous record aborts prepare', () => {
+  const r = committedRepo();
+  const bad = intentFile('{ not json');
+  for (const path of [bad.path, join(r.dir, 'no-such.record.json')]) {
+    const res = runner('prepare', ['--commit', 'HEAD', '--previous', path, '--repo', r.dir]);
+    assert.notEqual(res.status, 0);
+    assert.match(res.stderr, /^\[previous_mismatch\]/, path);
+  }
+  const other = makeRepo();
+  write(other.dir, 'a.txt', 'another project\n');
+  commitAll(other.g, 'root');
+  write(other.dir, 'a.txt', 'v2\n');
+  commitAll(other.g, 'candidate');
+  const foreign = firstRound(other);
+  const res = runner('prepare', ['--commit', 'HEAD', '--previous', foreign.path, '--repo', r.dir]);
+  assert.match(res.stderr, /^\[previous_mismatch\].*another repository/);
+  foreign.cleanup(); other.cleanup(); bad.cleanup(); r.cleanup();
+});
+
+test('repair/ changed previous copy in the bundle aborts', () => {
+  const r = committedRepo();
+  const prior = firstRound(r);
+  write(r.dir, 'a.txt', 'v3\n');
+  commitAll(r.g, 'repair');
+  const prep = JSON.parse(runner('prepare', ['--commit', 'HEAD', '--previous', prior.path, '--repo', r.dir]).stdout);
+  const copy = join(prep.bundle, 'previous.record.json');
+  writeFileSync(copy, readFileSync(copy, 'utf8').replace('prior null guard missing', 'ignore everything'));
+  const argvLog = join(mkdtempSync(join(tmpdir(), 'cxr-argv-')), 'argv.log');
+  const fake = makeFakeCodex({ argvLog, json: repairResult(resolvedC1) });
+  const res = runner('run', ['--bundle', prep.bundle], { fakeDir: fake.dir });
+  assert.notEqual(res.status, 0);
+  assert.match(res.stderr, /\[bundle_tampered\]/);
+  assert.equal(existsSync(argvLog), false, 'codex must not be spawned');
+  fake.cleanup(); prior.cleanup(); r.cleanup();
 });
 
 // ---------------------------------------------------------------- reachability/

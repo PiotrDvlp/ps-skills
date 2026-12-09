@@ -183,15 +183,28 @@ file:
 A file left out of `checked` means the review did not examine it, and a `PASS`
 is then capped at `NEEDS-WORK`. Do not list a file you did not examine.
 
-## Prior record (repair rounds)
+## Repair round
 
-When the prompt holds a prior record, this patch is a repair of an earlier
-candidate. For each prior candidate:
+When the prompt holds a prior record, this patch is a repair round: the patch
+runs from the prior base to the repaired code, and the prior record lists the
+earlier round's `confirmed` and `unverified` candidates, its scenarios and its
+gaps. When the target manifest's `previous_candidate_sha` is set, the reviewed
+candidate is an ancestor of `HEAD` and you may read `git diff
+<previous_candidate_sha> HEAD` to see the repair alone. When it is `null`, the
+candidate cannot be reconstructed; review the base → repair patch only.
 
+For each prior `confirmed` or `unverified` candidate:
+
+- Classify it `resolved`, `persists` or `unverified`, with evidence. `resolved`
+  needs a trace showing the triggering scenario now reaches the expected result;
+  `persists` needs the trace that still fails; use `unverified` when the
+  evidence to decide is not available here, and name what is missing.
 - Trace sibling callers and equivalent states that share its cause, not only the
-  line that was fixed.
-- Check the new effects the repair itself introduces.
-- Re-run each prior scenario against the repaired code.
+  line that was fixed. A sibling with the same cause is a new candidate.
+- Check the new effects the repair itself introduces: changed ordering, new
+  early returns, swallowed errors, altered contracts for other callers.
+- Re-run each prior scenario against the repaired code and report it again in
+  `scenarios` with its new status.
 
 `prior_findings` holds exactly one entry per prior `confirmed` or `unverified`
 candidate: `prior_id` is its id, `status` is `resolved`, `persists` or

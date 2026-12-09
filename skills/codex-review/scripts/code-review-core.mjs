@@ -783,7 +783,7 @@ function pushCandidates(out, result, status, unanchored, extra) {
 
 /** v2 note body: Verdict with cap reasons, Confirmed, Unverified, Scenarios, Gaps, Prior findings, Checked, Incomplete coverage, Refuted. */
 export function renderBodyV2(result, derived, {
-  unanchored = [], unreviewable = [], unchecked = [], foreignChecked = [], untrackedIncluded = 0,
+  unanchored = [], unreviewable = [], unchecked = [], foreignChecked = [], untrackedIncluded = 0, repairNote = null,
 } = {}) {
   const out = ['## Verdict', ''];
   out.push(derived.finalVerdict === result.verdict
@@ -813,8 +813,9 @@ export function renderBodyV2(result, derived, {
       + `${g.missing_premise} — impact: ${g.impact}; next check: ${g.next_check}; owner: ${g.owner}`);
   });
 
-  if (result.prior_findings.length) {
+  if (result.prior_findings.length || repairNote) {
     out.push('', '## Prior findings', '');
+    if (repairNote) out.push(`> [!note] ${repairNote}`, '');
     result.prior_findings.forEach((p) => out.push(`- ${p.prior_id} ${p.status} — ${p.evidence}`));
   }
 
@@ -857,9 +858,38 @@ export function buildRecord({ manifest, protocol, result, derived, inputs, run }
   };
 }
 
+const oldestRootCommit = (repoRoot) =>
+  git(repoRoot, ['rev-list', '--reverse', '--max-parents=0', 'HEAD']).trim().split('\n')[0];
+
+const isAncestorOfHead = (repoRoot, sha) => {
+  if (!/^[0-9a-f]{40,64}$/.test(sha)) return false;
+  try {
+    git(repoRoot, ['merge-base', '--is-ancestor', sha, 'HEAD']);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** Throws ReviewError('previous_mismatch') unless the record is a known v2 record from this repo whose base is an ancestor of HEAD. */
+export function checkPrevious(repoRoot, record) {
+  const reject = (why) => { throw new ReviewError('previous_mismatch', `--previous record ${why}`); };
+  if (!record || typeof record !== 'object' || Array.isArray(record)) reject('is not a JSON object');
+  if (record.record_version !== RECORD_VERSION) reject(`has unknown record_version ${record.record_version}`);
+  if (record.protocol !== 'v2') reject(`has protocol ${record.protocol}, not v2`);
+  const lists = ['candidates', 'scenarios', 'gaps'];
+  if (!lists.every((k) => Array.isArray(record.result?.[k]))) reject('has no v2 result');
+  if (typeof record.base_sha !== 'string') reject('has no base_sha (root-commit review)');
+  if (record.repo_root_commit !== oldestRootCommit(repoRoot)) reject('comes from another repository');
+  if (!isAncestorOfHead(repoRoot, record.base_sha)) reject(`base ${record.base_sha} is not an ancestor of HEAD`);
+  return {
+    candidateOnHead: typeof record.candidate_sha === 'string' && isAncestorOfHead(repoRoot, record.candidate_sha),
+  };
+}
+
 /** Provenance SHAs for the record, by target kind: base is the merge base, first parent, or HEAD for uncommitted. */
 export function targetShas(repoRoot, target) {
-  const rootCommit = git(repoRoot, ['rev-list', '--reverse', '--max-parents=0', 'HEAD']).trim().split('\n')[0];
+  const rootCommit = oldestRootCommit(repoRoot);
   const base = {
     uncommitted: target.head,
     base: target.mergeBase,

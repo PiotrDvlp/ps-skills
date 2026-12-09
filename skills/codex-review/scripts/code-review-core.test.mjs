@@ -13,6 +13,7 @@ import {
   ALLOWED_MODELS, DEFAULT_MODEL,
   findUncheckedPaths, findForeignChecked, readRunDepth,
   PROTOCOLS, validateSemanticsV2, deriveFinalVerdictV2, findUnanchoredCandidates, targetShas,
+  checkPrevious, RECORD_VERSION,
 } from './code-review-core.mjs';
 import { makeRepo, write, commitAll } from './test-helpers.mjs';
 import { ALLOWED_MODELS as SV_ALLOWED_MODELS, DEFAULT_MODEL as SV_DEFAULT_MODEL } from '../../second-view/scripts/codex-args.mjs';
@@ -1029,4 +1030,65 @@ test('previous/ repeated prior_id is rejected', () => {
   const entry = { prior_id: 'C1', status: 'resolved', evidence: 'a.js:1' };
   assert.throws(() => validateSemanticsV2(v2Result({ prior_findings: [entry, entry] }), { previous }),
     (e) => e instanceof ReviewError && e.code === 'prior_findings_mismatch' && /C1/.test(e.message));
+});
+
+function repairRepo() {
+  const r = makeRepo();
+  write(r.dir, 'a.js', 'v1\n');
+  const root = commitAll(r.g, 'root');
+  write(r.dir, 'a.js', 'v2\n');
+  const candidateSha = commitAll(r.g, 'candidate');
+  write(r.dir, 'a.js', 'v3\n');
+  commitAll(r.g, 'repair');
+  const record = (over = {}) => ({
+    record_version: RECORD_VERSION, protocol: 'v2', repo_root_commit: root,
+    base_sha: root, candidate_sha: candidateSha, result: v2Result(), ...over,
+  });
+  return { ...r, root, candidateSha, record };
+}
+
+const mismatch = (e) => e instanceof ReviewError && e.code === 'previous_mismatch';
+
+test('previous/ record from another repo is rejected', () => {
+  const r = repairRepo();
+  const other = makeRepo();
+  write(other.dir, 'b.js', 'x\n');
+  const foreignRoot = commitAll(other.g, 'other root');
+  assert.throws(() => checkPrevious(r.dir, r.record({ repo_root_commit: foreignRoot })), mismatch);
+  assert.deepEqual(checkPrevious(r.dir, r.record()), { candidateOnHead: true });
+  other.cleanup(); r.cleanup();
+});
+
+test('previous/ base that is not an ancestor of HEAD is rejected', () => {
+  const r = repairRepo();
+  r.g('checkout', '-q', '-b', 'side', r.root);
+  write(r.dir, 'a.js', 'side\n');
+  const sideSha = commitAll(r.g, 'side');
+  r.g('checkout', '-q', 'main');
+  assert.throws(() => checkPrevious(r.dir, r.record({ base_sha: sideSha })), mismatch);
+  assert.throws(() => checkPrevious(r.dir, r.record({ base_sha: 'f'.repeat(40) })), mismatch);
+  r.cleanup();
+});
+
+test('previous/ record that is not a known v2 record is rejected', () => {
+  const r = repairRepo();
+  for (const over of [
+    { protocol: 'v1' }, { record_version: RECORD_VERSION + 1 }, { base_sha: null },
+    { result: { candidates: 'C1' } },
+  ]) {
+    assert.throws(() => checkPrevious(r.dir, r.record(over)), mismatch, JSON.stringify(over));
+  }
+  for (const bad of [null, [], 'text']) assert.throws(() => checkPrevious(r.dir, bad), mismatch);
+  r.cleanup();
+});
+
+test('previous/ candidate off HEAD or absent is not on HEAD', () => {
+  const r = repairRepo();
+  assert.deepEqual(checkPrevious(r.dir, r.record({ candidate_sha: null })), { candidateOnHead: false });
+  r.g('checkout', '-q', '-b', 'side', r.root);
+  write(r.dir, 'a.js', 'side\n');
+  const sideSha = commitAll(r.g, 'side');
+  r.g('checkout', '-q', 'main');
+  assert.deepEqual(checkPrevious(r.dir, r.record({ candidate_sha: sideSha })), { candidateOnHead: false });
+  r.cleanup();
 });
