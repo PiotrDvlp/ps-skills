@@ -118,7 +118,11 @@ when the final verdict differs), `## Confirmed findings`, `## Unverified finding
 (missing evidence and the next check from its gap), `## Scenarios` (id, status,
 expected source), `## Gaps and open questions`, `## Prior findings` (only in a
 repair round), `## Checked`, `## Incomplete coverage`, `## Refuted`. Empty
-Checked, Incomplete coverage and Refuted sections are left out.
+Checked, Incomplete coverage and Refuted sections are left out. Each candidate is
+listed by its id (`- **C1** [WARNING] …`), with no per-section number: the id is
+unique across the note and is the handle for `## Disposition` and `## Comparison`.
+`## Prior findings` names the earlier round's ids as `prior C1`, so they cannot be
+read as this round's ids.
 
 `--context <file>` passes verification the caller already performed (for example,
 a scenario measured red on the base and green on the candidate). It is rendered as
@@ -228,7 +232,7 @@ All abort with a distinct code, write nothing, and never retry:
 
 | code | cause |
 |---|---|
-| `duplicate_id` | two scenarios, candidates or gaps share an id |
+| `duplicate_id` | two scenarios, candidates or gaps share an id, within one list or across lists |
 | `bad_reference` | a `scenario_ids`, `scenario_id` or `candidate_id` names an id that does not exist |
 | `missing_evidence` | an `unverified` candidate has no `missing_evidence` |
 | `ungapped` | an `open` scenario or an `unverified` candidate is named by no gap |
@@ -249,7 +253,8 @@ context line, or a file outside the diff) does not abort the run. It stays in
 the result, the note marks it `unanchored: not a changed line of the patch`, and
 `frontmatter.unanchored_issues` lists its 1-based number (v1), or
 `frontmatter.unanchored_candidates` lists its candidate id (v2). Check the claim
-yourself before acting on it, and record it in `## Disposition` like any other.
+yourself before acting on it, and record it in `## Disposition` like any other:
+`#N` for v1, the candidate id for v2 (see "Recording dispositions" in `SKILL.md`).
 
 ## Staged files
 

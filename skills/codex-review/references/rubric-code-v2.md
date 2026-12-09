@@ -216,7 +216,7 @@ an unknown id is rejected. Without a prior record, `prior_findings` is `[]`.
 - At most **10** candidates that are `confirmed` or `unverified` together. If you
   find more, report the 10 that matter most; a run returning more is rejected.
   Refuted candidates do not count toward the cap.
-- Ids are unique within their list: scenarios `S1`, `S2`…, candidates `C1`,
+- Ids are unique across all three lists: scenarios `S1`, `S2`…, candidates `C1`,
   `C2`…, gaps `G1`, `G2`…. Every `scenario_ids`, `scenario_id` and
   `candidate_id` must name an id that exists.
 - Every property is required. Use `null` where a value is absent, never omit it.

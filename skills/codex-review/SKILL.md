@@ -184,7 +184,7 @@ Then stop. Do not auto-iterate, do not address the issues, do not re-invoke Code
 
 ## Recording dispositions
 
-Whoever later acts on the review (fixing the plan before presenting it, or deciding not to) appends one section to the review note, one line per issue, numbered by its position in `## Issues`:
+Whoever later acts on the review (fixing the plan before presenting it, or deciding not to) appends one section to the review note, one line per issue. Design, plan and code v1 notes name an issue `#N`, numbered by its position in `## Issues`:
 
 ```markdown
 ## Disposition
@@ -193,9 +193,19 @@ Whoever later acts on the review (fixing the plan before presenting it, or decid
 - #2 rejected: <why the finding does not hold, with evidence>
 ```
 
-- Every issue gets a line; `rejected` always carries a reason.
+A code v2 note has no `## Issues` section. Name each confirmed or unverified candidate by its id, which is unique across the whole note (`## Confirmed findings`, `## Unverified findings` and `## Refuted` share one sequence):
+
+```markdown
+## Disposition
+
+- C1 accepted: <what changed, where>
+- C2 rejected: <why the finding does not hold, with evidence>
+```
+
+- Every issue gets a line; `rejected` always carries a reason. Refuted candidates need no line.
+- In a repair round, `## Prior findings` shows the earlier round's ids as `prior C1`. They are not this round's ids; record their dispositions in the earlier round's note.
 - Reject a finding that rests on a repo the reviewer could not read only after checking the claim yourself.
-- Keep this exact line shape: tooling that mines review notes can then skip `#N rejected` issues, so a known-wrong finding is not learned from. Free-prose dispositions are not parsed.
+- Keep this exact line shape: tooling that mines review notes can then skip `#N rejected` and `CN rejected` issues, so a known-wrong finding is not learned from. Free-prose dispositions are not parsed.
 
 ## Comparison with /code-review
 
@@ -207,6 +217,7 @@ When a diff gets both a `codex-review` and a Claude `/code-review`, append `## C
 - <codex id or -> | <claude #N or -> | both|codex-only|claude-only | accepted|rejected|open: <one-line defect>
 ```
 
+- The codex id is the candidate id (`C1`) in a v2 note and `#N` in a v1 note, the same handle as in `## Disposition`.
 - Two findings are `both` only when cause and consequence match.
 - `accepted` or `rejected` follows the user's decision, as in `## Disposition`. A finding still undecided is `open`.
 - Every line ends in `: <one-line defect>`, whatever its status, for example `- C1 | #2 | both | accepted: null guard missing in toFixed call`.

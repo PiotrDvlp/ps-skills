@@ -490,6 +490,7 @@ export function validateSemanticsV2(result, { previous = null } = {}) {
   const scenarioIds = uniqueIds(result.scenarios, 'scenario');
   const candidateIds = uniqueIds(result.candidates, 'candidate');
   uniqueIds(result.gaps, 'gap');
+  uniqueIds([...result.scenarios, ...result.candidates, ...result.gaps], 'scenario, candidate or gap');
 
   for (const c of result.candidates) {
     for (const s of c.scenario_ids) {
@@ -775,15 +776,15 @@ const sourceLabel = ({ kind, ref }) => (ref ? `${kind}: ${ref}` : kind);
 
 function pushCandidates(out, result, status, unanchored, extra) {
   const listed = result.candidates.map((c, n) => ({ c, n })).filter(({ c }) => c.status === status);
-  listed.forEach(({ c, n }, k) => {
+  listed.forEach(({ c, n }) => {
     const anchor = unanchored.includes(n) ? ' — *unanchored: not a changed line of the patch*' : '';
-    out.push(`${k + 1}. [${c.severity}] ${c.id} ${c.title} — \`${c.path}:${c.line}\` (${c.side})${anchor}`);
-    out.push(`   - Trigger: ${c.trigger}`);
-    out.push(`   - Expected (${sourceLabel(c.expected_source)}): ${c.expected}`);
-    out.push(`   - Actual: ${c.actual}`);
-    out.push(`   - Impact: ${c.impact}`);
-    out.push(`   - Verification: ${c.verification}`);
-    extra(c).forEach((line) => out.push(`   - ${line}`));
+    out.push(`- **${c.id}** [${c.severity}] ${c.title} — \`${c.path}:${c.line}\` (${c.side})${anchor}`);
+    out.push(`  - Trigger: ${c.trigger}`);
+    out.push(`  - Expected (${sourceLabel(c.expected_source)}): ${c.expected}`);
+    out.push(`  - Actual: ${c.actual}`);
+    out.push(`  - Impact: ${c.impact}`);
+    out.push(`  - Verification: ${c.verification}`);
+    extra(c).forEach((line) => out.push(`  - ${line}`));
     out.push('');
   });
   return listed.length;
@@ -824,7 +825,7 @@ export function renderBodyV2(result, derived, {
   if (result.prior_findings.length || repairNote) {
     out.push('', '## Prior findings', '');
     if (repairNote) out.push(`> [!note] ${repairNote}`, '');
-    result.prior_findings.forEach((p) => out.push(`- ${p.prior_id} ${p.status} — ${p.evidence}`));
+    result.prior_findings.forEach((p) => out.push(`- prior ${p.prior_id} ${p.status} — ${p.evidence}`));
   }
 
   pushCoverage(out, result, { unreviewable, unchecked, foreignChecked });
@@ -832,7 +833,7 @@ export function renderBodyV2(result, derived, {
   const refuted = result.candidates.filter((c) => c.status === 'refuted');
   if (refuted.length) {
     out.push('', '## Refuted', '');
-    refuted.forEach((c) => out.push(`- ${c.id} [${c.severity}] ${c.title} — \`${c.path}:${c.line}\`: ${c.missing_evidence}`));
+    refuted.forEach((c) => out.push(`- **${c.id}** [${c.severity}] ${c.title} — \`${c.path}:${c.line}\`: ${c.missing_evidence}`));
   }
   if (untrackedIncluded > 0) {
     out.push('', `> [!note] ${untrackedIncluded} untracked file(s) were included in this diff.`);

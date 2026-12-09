@@ -140,6 +140,10 @@ test('v2/ happy path returns record with envelope and derived verdict', () => {
   assert.deepEqual(headings, [
     'Verdict', 'Confirmed findings', 'Unverified findings', 'Scenarios', 'Gaps and open questions', 'Checked', 'Refuted',
   ]);
+  assert.match(out.body, /^- \*\*C1\*\* \[SUGGESTION\] finding/m);
+  assert.match(out.body, /^- \*\*C2\*\* \[WARNING\] finding/m);
+  assert.match(out.body, /^- \*\*C3\*\* \[WARNING\] finding/m);
+  assert.doesNotMatch(out.body, /^\d+\. /m, 'a candidate is named by its id only, never by a per-section number');
   fake.cleanup(); r.cleanup();
 });
 
@@ -326,7 +330,7 @@ test('repair/ valid previous record reaches the prompt', () => {
   const out = JSON.parse(res.stdout);
   const priorBytes = readFileSync(prior.path);
   assert.equal(out.record.previous_record_sha256, createHash('sha256').update(priorBytes).digest('hex'));
-  assert.match(out.body, /## Prior findings\n\n- C1 resolved/);
+  assert.match(out.body, /## Prior findings\n\n- prior C1 resolved/);
   assert.doesNotMatch(out.body, /candidate not reconstructable/);
   missing.cleanup(); fake.cleanup(); prior.cleanup(); r.cleanup();
 });

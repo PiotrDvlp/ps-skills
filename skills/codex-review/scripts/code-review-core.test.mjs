@@ -944,6 +944,12 @@ test('v2/ duplicate candidate id is rejected', () => {
     (e) => e instanceof ReviewError && e.code === 'duplicate_id' && /C1/.test(e.message));
 });
 
+test('v2/ an id shared across scenarios, candidates and gaps is rejected', () => {
+  const result = v2Result({ verdict: 'NEEDS-WORK', scenarios: [scenario({ id: 'C1' })], candidates: [candidate()] });
+  assert.throws(() => validateSemanticsV2(result),
+    (e) => e instanceof ReviewError && e.code === 'duplicate_id' && /C1/.test(e.message));
+});
+
 test('v2/ gap with unknown candidate_id is rejected', () => {
   const result = v2Result({ gaps: [gap({ candidate_id: 'C9' })] });
   assert.throws(() => validateSemanticsV2(result),
