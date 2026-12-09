@@ -28,7 +28,7 @@ Treat the following as the canonical entry points:
 - `/codex-review duel <path-to-brief.md>` (blind two-track design generation)
 
 Common flags:
-- `--model <name>` — model override. Default `gpt-6.2-astra` for all modes, including `--deep` (`DEFAULT_MODEL` in `scripts/code-review-core.mjs`; switched from `gpt-6.1-sol` on 2026-12-09 — Piotr's decision; judged in real use against /code-review (design §Why)).
+- `--model <name>` — model override. Default `gpt-6.2-astra` for all modes, including `--deep` (`DEFAULT_MODEL` in `scripts/code-review-core.mjs`; switched from `gpt-6.1-sol`, decided 2026-12-09; judged in real use against /code-review (see Comparison with /code-review)).
   - Allowed: `gpt-6.2-sol`, `gpt-6.2-astra` (default), `gpt-6.1-sol`, `gpt-6-astra`, `gpt-6-sol`, `gpt-6.1-terra`, `gpt-6-luna`, `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna` (`ALLOWED_MODELS`, the same list as second-view's). Cheaper tiers are for calibration experiments, not production review defaults. Judge a new default in real use with the `## Comparison` count (see Comparison).
   - **`gpt-5.6-pro` is not usable here** — verified 2026-08-06, it returns HTTP 400 `invalid_request_error`: "The 'gpt-5.6-pro' model is not supported when using Codex with a ChatGPT account." Reject it with a one-line error instead of burning a run on it.
 - `--deep` — raises reasoning effort to `xhigh` on the already-resolved model. It never changes the selected model. Use it for high-risk correctness or security work. Without `--deep`, the runners pin the effort: `high` in code mode, `medium` in design and plan modes; duel mode passes none (model default). Every runner passes `--ignore-user-config`, so `~/.codex/config.toml` sets neither the model nor the effort.
@@ -205,11 +205,12 @@ When a diff gets both a `codex-review` and a Claude `/code-review`, append `## C
 ```
 
 - Two findings are `both` only when cause and consequence match.
-- `accepted` or `rejected` follows the user's decision, as in `## Disposition`. A finding still undecided is `open: <one-line defect>`.
+- `accepted` or `rejected` follows the user's decision, as in `## Disposition`. A finding still undecided is `open`.
+- Every line ends in `: <one-line defect>`, whatever its status, for example `- C1 | #2 | both | accepted: null guard missing in toFixed call`.
 - Count across notes with one command. Write the notes root as the `Notes root:` path from CLAUDE.md:
 
 ```bash
-rg -o "\| (both|codex-only|claude-only) \| accepted" "<that path>" -g "*codex-reviews/*.md" | sort | uniq -c
+rg -I -o "\| (both|codex-only|claude-only) \| accepted" "<that path>" -g "**/codex-reviews/*.md" | sort | uniq -c
 ```
 
 A rise in `claude-only | accepted` lines is the signal that the reviewer misses defects that `/code-review` finds. Judge a model or protocol change with this count in real use. Without a `Notes root:` line, count over the directory that holds the `codex-reviews` notes.

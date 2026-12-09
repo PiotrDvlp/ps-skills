@@ -43,6 +43,8 @@ editing it after `prepare` has no effect. `run` refuses `--protocol`,
 `previous_mismatch` unless all of these hold:
 
 - the file is readable JSON with a known `record_version` and `protocol: v2`;
+- it holds a v2 `result` (`candidates`, `scenarios` and `gaps` are lists of objects);
+- its `base_sha` is not `null`: a record of a root-commit review has no base to repair against;
 - its `repo_root_commit` equals this repository's first root commit;
 - its `base_sha` is an ancestor of the current `HEAD`;
 - the target's base equals the record's `base_sha`. A repair round reviews
@@ -161,7 +163,7 @@ Consequences:
 - A slug is taken when either `<slug>.md` or `<slug>.record.json` exists, so a rerun
   after a crash between the two writes takes `-2` for both. An orphan record is
   harmless: nothing reads a record that no note names.
-- A failed note write removes the record. A failed log write (extension mode) removes
+- A failed note write attempts to remove the record. If that removal fails, the writer exits 1 and reports `record left at <path>`; the orphan is harmless, and no note exists without its record. A failed log write (extension mode) removes
   the note and the record. No note exists without its record.
 - A result with no `record` (from an older runner) is refused: rerun the review.
 - The JSON the writer prints holds `path` (the note) and `record` (the record file).
