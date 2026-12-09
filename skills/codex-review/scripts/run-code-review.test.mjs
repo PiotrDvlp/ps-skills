@@ -172,6 +172,18 @@ test('v2/ missing intent file aborts', () => {
   fake.cleanup(); r.cleanup();
 });
 
+test('v2/ empty or whitespace-only intent file aborts', () => {
+  const r = dirtyRepo();
+  for (const text of ['', ' \n\t\n']) {
+    const intent = intentFile(text);
+    const res = runner('prepare', ['--uncommitted', '--intent', intent.path, '--repo', r.dir]);
+    assert.notEqual(res.status, 0, JSON.stringify(text));
+    assert.match(res.stderr, /^\[no_intent\] --intent .* is empty/);
+    intent.cleanup();
+  }
+  r.cleanup();
+});
+
 test('v2/ changed intent copy in the bundle aborts', () => {
   const r = dirtyRepo();
   const intent = intentFile('AC-1: a.txt holds v2\n');

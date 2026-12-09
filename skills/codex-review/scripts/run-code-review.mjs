@@ -120,6 +120,7 @@ function cmdPrepare(args) {
     if (args.intent) {
       if (!existsSync(args.intent)) throw new ReviewError('no_intent', `--intent ${args.intent} does not exist`);
       intent = readFileSync(args.intent);
+      if (!intent.toString('utf8').trim()) throw new ReviewError('no_intent', `--intent ${args.intent} is empty`);
     }
     let previous = null;
     if (args.previous) {

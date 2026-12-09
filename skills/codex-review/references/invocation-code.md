@@ -28,7 +28,7 @@ node "${CLAUDE_SKILL_DIR}/scripts/run-code-review.mjs" prepare --commit <sha> [f
 | flag | meaning |
 |---|---|
 | `--protocol v1\|v2` | review protocol (default `v2`): v2 uses `rubric-code-v2.md` and `code-review-output.v2.schema.json`; v1 keeps `rubric-code.md` and the v1 schema unchanged. Any other value is `[usage]`. |
-| `--intent <file>` | v2 only: text written before the code (ticket fields, acceptance criteria, spec excerpt, interface contract). A missing file aborts with `no_intent`; with `--protocol v1` it is `[usage]`. |
+| `--intent <file>` | v2 only: text written before the code (ticket fields, acceptance criteria, spec excerpt, interface contract). A missing, empty or whitespace-only file aborts with `no_intent`; with `--protocol v1` it is `[usage]`. |
 | `--previous <record.json>` | v2 only, repair round: the `<slug>.record.json` of an earlier round. Refused with `previous_mismatch` (see "Repair target"); with `--protocol v1` it is `[usage]`. |
 
 `prepare` copies the intent file into the bundle and records `protocol` and

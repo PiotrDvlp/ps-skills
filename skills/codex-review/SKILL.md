@@ -35,7 +35,7 @@ Common flags:
   - Valid in `code`, `design`, and `plan` modes. **Reject `--deep` in `duel` mode** with a one-line error: it would raise effort on the Codex track only, and a stronger generator on one side is the exact asymmetry the blindness invariant forbids (see `references/invocation-duel.md`).
   - Every mode's spoke must actually apply the override when `--deep` is passed. If a spoke does not, do **not** record `reasoning_effort: xhigh` — the frontmatter would claim an effort the run never used.
 - `--protocol v1|v2` — code mode only: the review protocol. Default `v2`; `v1` is the rollback path and keeps the v1 rubric and schema. A repair round (`--previous`) needs `v2`.
-- `--intent <file>` — code mode only, v2 only: text written before the code (ticket fields, acceptance criteria, spec excerpt, interface contract), sent to Codex as delimited data ahead of the patch. A missing file aborts with `no_intent`.
+- `--intent <file>` — code mode only, v2 only: text written before the code (ticket fields, acceptance criteria, spec excerpt, interface contract), sent to Codex as delimited data ahead of the patch. A missing, empty or whitespace-only file aborts with `no_intent`.
 - `--ticket <KEY>` / `--ticket-comments` — code mode only, skill level: Claude fetches the ticket and writes the intent file; the runner never sees these flags. See "Ticket as intent".
 - `--previous <record.json>` — code mode only, v2 only: repair round against the record of an earlier round. See "Code repair rounds".
 - `--claude-model <name>` — duel mode only: Claude-side subagent model, one of `sonnet | opus | haiku | fable`. Default: omit to inherit the session model.
