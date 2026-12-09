@@ -2,14 +2,29 @@
 
 Code mode does **not** use the `codex review` subcommand. It runs
 `scripts/run-code-review.mjs`, which drives `codex exec` with the rubric and a
-strict output schema.
+strict output schema, and validates every finding against the reviewed patch.
+`codex review` cannot carry a rubric: its `[PROMPT]` argument is mutually
+exclusive with `--uncommitted`, `--base` and `--commit`. There is no transcript
+to parse; do not reintroduce one.
 
-Why: `codex review`'s `[PROMPT]` argument is mutually exclusive with
-`--uncommitted`, `--base`, **and** `--commit`, so code mode had no channel to
-deliver a rubric. Across 81 notes written that way the structured branch never
-once fired — 25 PASS-shaped, 55 unstructured `NEEDS-WORK` fallback, 0 structured.
-The verdict field carried no information. There is no transcript to parse any
-more; do not reintroduce one.
+## Ticket as intent
+
+Only after an explicit `--ticket <KEY>` (see "Ticket as intent" in `SKILL.md`
+for the consent rule and where the file goes):
+
+- Fetch the ticket with any available read-only Jira tool and write the intent
+  file: key, summary, description, the acceptance-criteria field when the ticket
+  has one, and the `created` and `updated` timestamps. The skill cannot prove the
+  text predates the code; the timestamps let the reader judge.
+- Leave comments out unless `--ticket-comments` is passed.
+- No Jira tool is available, or the fetch fails with `ALLOWLIST_VIOLATION`: say so
+  in one line and run without intent. The note then records `intent: none`.
+- Pass the file to `prepare` as `--intent <file> --ticket-key <KEY>`. The runner
+  never sees `--ticket` or `--ticket-comments`: `--ticket-key` only names the
+  source in the note's `intent:` field.
+
+Without an intent, the reviewer takes expected results from contracts and base
+behavior, and labels anything else `inferred-from-patch`.
 
 ## Two phases
 
@@ -84,8 +99,10 @@ HEAD; reviewed base → repair only". Otherwise Codex may read
 
 It spawns no Codex process. Read `bytes`:
 
-- `soft_warn: true` (≥50 KiB) → tell the user the size and ask before continuing.
-- ≥500 KiB → `prepare` already refused; suggest decomposing the change.
+- ≥500 KiB → `prepare` already refused with `too_large`, even with `--force`;
+  suggest splitting the change.
+- `soft_warn: true` (≥50 KiB) → tell the user the size and ask before continuing,
+  unless `--force` was passed.
 
 Then either continue or clean up:
 
@@ -162,7 +179,7 @@ node "${CLAUDE_SKILL_DIR}/scripts/write-note.mjs" \
 
 The shared routing always passes `--no-log`: the writer creates the directory and
 prints the absolute note path with `logLine: null`, and the log entry (if any) is
-prepended per `## Log integration` in `SKILL.md`. Only a `codex-review extension:`
+prepended per `## Log integration` in `references/output-routing.md`. Only a `codex-review extension:`
 file may omit `--no-log`, against a root that holds `log.md`; the writer then
 prepends the entry itself, all-or-nothing with the note.
 
@@ -216,7 +233,7 @@ Two fields, and they are not interchangeable:
   ignored. `checked` entries whose path is not in the patch are listed apart and
   never shown as checked. Consumer of `unchecked_paths`: human audit.
 
-Record both. The note states which rule fired when they differ.
+Report both; do not collapse them. The note states which rule fired when they differ.
 
 `frontmatter.review_depth` (`{ tool_calls, reasoning_output_tokens }`) is read
 from the Codex session rollout named by the `session id:` header
@@ -265,7 +282,14 @@ the result, the note marks it `unanchored: not a changed line of the patch`, and
 `frontmatter.unanchored_issues` lists its 1-based number (v1), or
 `frontmatter.unanchored_candidates` lists its candidate id (v2). Check the claim
 yourself before acting on it, and record it in `## Disposition` like any other:
-`#N` for v1, the candidate id for v2 (see "Recording dispositions" in `SKILL.md`).
+`#N` for v1, the candidate id for v2 (see "Recording dispositions" in `references/follow-up.md`).
+
+## Changing the code rubric
+
+The rubric must not discourage findings. Keep its anchoring rule and its issue cap
+honest: an unanchored finding is kept, not rejected, and an empty `PASS` is not the
+expected result. Smoke-check a rubric change with `calibration`, and judge its real
+effect with the `## Comparison` count in `references/follow-up.md`.
 
 ## Staged files
 
@@ -278,9 +302,7 @@ with `drift_during_run`.
 Codex's `-s read-only` Seatbelt cannot initialize inside Claude Code's own Bash sandbox —
 macOS does not nest Seatbelt profiles. Codex then reads nothing and reviews the patch text
 alone, while still returning `ok: true` and a clean `PASS`. No field distinguishes that run
-from a real one: the only trace is a free-text `## Unresolved assumptions` line saying the
-execution sandbox failed to initialize. Measured 2026-09-16, one patch run twice — with the
-outer sandbox off, the same patch returned `PASS` with no such section.
+from a real one, so the runner refuses it with `nested_sandbox`.
 
 Exempt the runner once, in `~/.claude/settings.json`:
 
@@ -294,7 +316,7 @@ skill's base directory when the skill loads and substitutes it for
 `${CLAUDE_SKILL_DIR}` in `SKILL.md`. Codex does not substitute the variable.
 
 The skill's own test suite has the same problem in another form: run under the
-Claude Code sandbox from a write-denied skills directory, 15 runner tests fail with
+Claude Code sandbox from a write-denied skills directory, the runner tests fail with
 `model_unresolved`. Run `node --test` from `scripts/` with the sandbox disabled, or
 from a copy of the skill under `$TMPDIR`.
 
