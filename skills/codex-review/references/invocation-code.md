@@ -234,7 +234,7 @@ All abort with a distinct code, write nothing, and never retry:
 |---|---|
 | `duplicate_id` | two scenarios, candidates or gaps share an id, within one list or across lists |
 | `bad_reference` | a `scenario_ids`, `scenario_id` or `candidate_id` names an id that does not exist |
-| `missing_evidence` | an `unverified` candidate has no `missing_evidence` |
+| `missing_evidence` | an `unverified` or `refuted` candidate has no `missing_evidence` (for `refuted`, the refutation reason) |
 | `ungapped` | an `open` scenario or an `unverified` candidate is named by no gap |
 | `prior_findings_mismatch` | a repair round lacks a `prior_findings` entry for a prior confirmed or unverified candidate, or has one for an unknown id |
 | `verdict_mismatch` | the verdict disagrees with the confirmed candidates' severities |

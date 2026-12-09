@@ -21,9 +21,11 @@ Treat the following as the canonical entry points:
 - `/codex-review code --intent <file>` (a spec excerpt or interface contract as the intent)
 - `/codex-review code --previous <slug>.record.json --base <record base_sha>` (repair round; see "Code repair rounds")
 - `/codex-review calibration [--filter <id>] [--model <m>] [--deep] [--threshold <recall>]`
-  — measure the reviewer against the known-verdict corpus (`references/calibration/`):
-  recall/precision over planted defects and clean diffs. Read-only measurement by default;
-  `--threshold` turns it into a gate. See `references/calibration.md`.
+  — smoke-check the reviewer against the known-verdict corpus (`references/calibration/`):
+  planted defects found and clean diffs passed. It confirms the runner, schema and model work
+  end to end; it cannot rank models or rubrics, so judge a real effect with the `## Comparison`
+  count (see Comparison). Read-only by default; `--threshold` turns it into a gate. See
+  `references/calibration.md`.
 - `/codex-review design <path> --deep` / `/codex-review plan <path> --deep` (same effort raise, via the `codex exec` form)
 - `/codex-review duel <path-to-brief.md>` (blind two-track design generation)
 
@@ -74,7 +76,7 @@ Before invoking Codex, run these in order. Stop with a clear error message if an
 
 - **Code mode does not use `codex review` and has no transcript to parse. Do not reintroduce one.** Why this matters: `codex review`'s `[PROMPT]` argument is mutually exclusive with `--uncommitted`, `--base`, and `--commit`, so code mode could never deliver a rubric — and across 81 notes written that way the structured branch fired **zero** times (25 PASS-shaped, 55 unstructured `NEEDS-WORK` fallback). `NEEDS-WORK` meant only "Codex returned prose", and the whole transcript-parsing protocol existed to compensate for the missing rubric. Code mode now runs `scripts/run-code-review.mjs`, which gets a strict `--output-schema` and validates every finding against the reviewed patch. See `references/invocation-code.md`.
 - **A code-mode `PASS` means every path in scope was reviewable and checked.** Why this matters: binary and submodule changes have no citable line, and a reviewer can return a clean `PASS` after a few tool calls without examining every file. The runner records `unreviewable_paths` and `unchecked_paths` (changed files missing from the reviewer's `checked` list) and caps `final_verdict` at `NEEDS-WORK` when either is non-empty, while preserving `reviewer_verdict` verbatim. Report both; do not collapse them.
-- **The rubric must not discourage findings.** Why this matters: on 2026-11-09, 7 of 8 real reviews returned PASS while `/code-review` found defects in the same changes. The rubric said an unanchored citation rejects the whole run (false since unanchored findings are kept) and called an empty PASS "expected"; the global `~/.codex/AGENTS.md` Pushback contract ("Don't stack objections") also reached the reviewer. Keep the rubric's anchoring rule and cap honest, and measure a rubric change with `calibration`.
+- **The rubric must not discourage findings.** Why this matters: on 2026-11-09, 7 of 8 real reviews returned PASS while `/code-review` found defects in the same changes. The rubric said an unanchored citation rejects the whole run (false since unanchored findings are kept) and called an empty PASS "expected"; the global `~/.codex/AGENTS.md` Pushback contract ("Don't stack objections") also reached the reviewer. Keep the rubric's anchoring rule and cap honest. Smoke-check a rubric change with `calibration`, and judge its real effect with the `## Comparison` count.
 - **`-s read-only` is non-negotiable: without it the reviewer silently inherits `sandbox_mode` from `~/.codex/config.toml` (`workspace-write` today), with no error.** Why this matters: the flag is the only thing making the reviewer read-only; an omission yields a reviewer that can edit the very files it is judging — the boundary this skill is built on — and nothing in the output reveals it. Do not rely on the config default being the mild one. There is no read-scoping counterpart: the sandbox governs writes only, so `AGENTS.md` is the only lever on what Codex reads.
 - **Reject `--sandbox` overrides, `codex apply`, `codex exec workspace-write`, and any writing Codex subcommand under this skill; `codex exec` under `-s read-only` is the permitted invocation.** Why this matters: the read-only sandbox is what makes Codex a trustable independent reviewer in this skill's design. Any write capability collapses the boundary that justifies the skill's existence — at that point the user should run `codex apply` themselves. (From the `## Hard rules` section.)
 
@@ -96,7 +98,7 @@ Load references/invocation-design-plan.md for the `run-exec.mjs` runner used by 
 Load references/invocation-code.md for the two-phase `run-code-review.mjs` protocol used by code mode (prepare → size decision → run → write-note).
 Load references/rubric-duel.md for the shared proposal rubric given verbatim to both duel generators.
 Load references/invocation-duel.md for the duel parallel-blind execution protocol and synthesis structure.
-Load references/calibration.md for the `calibration` invocation — corpus, scoring, and interpretation (recall/precision over known-verdict diffs).
+Load references/calibration.md for the `calibration` invocation — corpus, scoring, and interpretation (a smoke check over known-verdict diffs).
 
 ## Ticket as intent
 
@@ -148,9 +150,11 @@ Body:
 - **Code mode** — written by `scripts/write-note.mjs` from the runner's result object, not by hand. The v2 body (the default) renders `## Verdict` (with the cap reasons when the final verdict differs), `## Confirmed findings`, `## Unverified findings` (missing evidence and next check), `## Scenarios` (id, status, expected source), `## Gaps and open questions`, `## Prior findings` (repair rounds only), `## Checked` (each file the reviewer examined and how), `## Incomplete coverage` when `unreviewable_paths` or `unchecked_paths` is non-empty, and `## Refuted`; empty Checked, Incomplete coverage and Refuted sections are left out. The v1 body (`--protocol v1`) renders `## Verdict`, `## Issues`, `## Checked`, `## Incomplete coverage` and `## Unresolved assumptions` when present. The writer also writes `<slug>.record.json`, the structured review record, before the note, and the frontmatter names it in `record:` and states the `protocol:`. The note's slug is taken when either `<slug>.md` or `<slug>.record.json` exists, so both files always share one name. The shared routing calls it with `--no-log` and prepends the log entry per "Log integration", and only an extension may let the writer prepend the entry itself. Do not compose this body manually; the writer refuses on a failed run and that gate is the point.
 - **Duel mode** — the synthesis produced by *Invocation — duel mode* Step 4 (`## Verdict` / `## Synthesis` / `## Convergence` / `## Divergence` / `## Discarded`), followed by `## Appendix A — Claude proposal` and `## Appendix B — Codex proposal`, each holding that generator's raw unedited proposal.
 
-**Never truncate the issue list after the fact.** The rubric caps at 10 issues upstream. If Codex returns more than 10:
+**Never truncate the issue list after the fact.** The rubric caps at 10 issues upstream. In design and plan modes, if Codex returns more than 10:
 - Write all of them.
 - Append a one-line warning at the end of the note: `> [!warning] Codex returned N > 10 issues; rubric cap not held.`
+
+In code mode the runner rejects a result with more than 10 issues (v1) or more than 10 confirmed plus unverified candidates (v2) with `too_many_issues`, and no note is written.
 
 Write the file with `Write`. If a file with the same path already exists, append a `-2`, `-3`, ... suffix.
 
