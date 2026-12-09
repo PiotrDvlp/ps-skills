@@ -69,6 +69,7 @@ function parseArgs(argv) {
       case '--context': out.context = next(); break;
       case '--protocol': out.protocol = next(); break;
       case '--intent': out.intent = next(); break;
+      case '--ticket-key': out.ticketKey = next(); break;
       case '--previous': out.previous = next(); break;
       default: die('usage', `unknown argument ${a}`);
     }
@@ -111,6 +112,10 @@ function cmdPrepare(args) {
   if (!(protocol in PROTOCOLS)) die('usage', `--protocol must be ${Object.keys(PROTOCOLS).join(' or ')}`);
   if (args.intent && protocol === 'v1') die('usage', '--intent needs --protocol v2');
   if (args.previous && protocol === 'v1') die('usage', '--previous needs --protocol v2');
+  if (args.ticketKey && !args.intent) die('usage', '--ticket-key needs --intent <the ticket intent file>');
+  if (args.ticketKey && !/^[A-Za-z][A-Za-z0-9_]*-\d+$/.test(args.ticketKey)) {
+    die('usage', `--ticket-key must be a ticket key like ABC-123 (got ${args.ticketKey})`);
+  }
 
   const bundle = mkdtempSync(join(tmpdir(), BUNDLE_PREFIX));
   chmodSync(bundle, 0o700);
@@ -135,6 +140,12 @@ function cmdPrepare(args) {
     }
     const target = resolveTarget(repoRoot, selector);
     const shas = targetShas(repoRoot, target);
+    const knownLimitations = [
+      ...(target.kind === 'commit' && target.right !== target.head
+        ? [`Codex read the files at HEAD ${target.head}, not at the reviewed revision ${target.right}`] : []),
+      ...(target.kind !== 'uncommitted' && hasUncommittedChanges(repoRoot)
+        ? [`Codex read the working tree, which has uncommitted changes on top of HEAD ${target.head}, not the reviewed revision ${target.right}`] : []),
+    ];
     if (previous && shas.base_sha !== previous.record.base_sha) {
       throw new ReviewError('previous_mismatch',
         `target base ${shas.base_sha} differs from the record's base ${previous.record.base_sha}; `
@@ -184,6 +195,8 @@ function cmdPrepare(args) {
       state_digest_prepare: stateDigest(repoRoot),
       rubric_sha256: sha256(readFileSync(join(REFERENCES, RUBRIC_FILES[protocol]))),
       intent_sha256: intent ? sha256(intent) : null,
+      intent_label: args.ticketKey ?? (args.intent ? basename(args.intent) : 'none'),
+      known_limitations: knownLimitations,
       previous_record_sha256: previous ? sha256(previous.bytes) : null,
       previous_candidate_sha: previous?.candidateOnHead ? previous.record.candidate_sha : null,
     };
@@ -230,7 +243,9 @@ async function cmdRun(args) {
   const bundle = args.bundle;
   if (!bundle || !existsSync(bundle)) die('no_bundle', `--bundle <dir> is required and must exist (got ${bundle})`);
   if (!isBundle(bundle)) die('not_a_bundle', `${bundle} was not made by prepare; refusing to use or delete it`);
-  if (args.protocol || args.intent || args.previous) die('usage', '--protocol, --intent and --previous belong to prepare');
+  if (args.protocol || args.intent || args.previous || args.ticketKey) {
+    die('usage', '--protocol, --intent, --ticket-key and --previous belong to prepare');
+  }
 
   const cleanup = () => { if (!args.keep) rmSync(bundle, { recursive: true, force: true }); };
   const onSignal = () => { cleanup(); process.exit(130); };
@@ -416,6 +431,10 @@ async function cmdRun(args) {
       record,
       frontmatter: {
         protocol,
+        ...(protocol === 'v2' ? {
+          intent: manifest.intent_label ?? (manifest.intent_sha256 ? 'file' : 'none'),
+          known_limitations: manifest.known_limitations ?? [],
+        } : {}),
         model_requested: model,
         model_resolved: modelResolved,
         reasoning_effort: reasoningEffort,

@@ -29,13 +29,15 @@ node "${CLAUDE_SKILL_DIR}/scripts/run-code-review.mjs" prepare --commit <sha> [f
 |---|---|
 | `--protocol v1\|v2` | review protocol (default `v2`): v2 uses `rubric-code-v2.md` and `code-review-output.v2.schema.json`; v1 keeps `rubric-code.md` and the v1 schema unchanged. Any other value is `[usage]`. |
 | `--intent <file>` | v2 only: text written before the code (ticket fields, acceptance criteria, spec excerpt, interface contract). A missing, empty or whitespace-only file aborts with `no_intent`; with `--protocol v1` it is `[usage]`. |
+| `--ticket-key <KEY>` | names the ticket the `--intent` file came from (a key like `ABC-123`); the note's `intent:` field then holds the key instead of the file name. Without `--intent`, or with another shape, it is `[usage]`. |
 | `--previous <record.json>` | v2 only, repair round: the `<slug>.record.json` of an earlier round. Refused with `previous_mismatch` (see "Repair target"); with `--protocol v1` it is `[usage]`. |
 
 `prepare` copies the intent file into the bundle and records `protocol` and
 `intent_sha256` in the manifest. `run` reads only the bundle copy and aborts with
 `bundle_tampered` when its hash differs; the source file is never read again, so
 editing it after `prepare` has no effect. `run` refuses `--protocol`,
-`--intent` and `--previous` with `[usage]`: the bundle already fixes all three.
+`--intent`, `--ticket-key` and `--previous` with `[usage]`: the bundle already
+fixes them all.
 
 ### Repair target
 
@@ -163,6 +165,12 @@ prepends the entry itself, all-or-nothing with the note.
 The writer writes two files that share one slug: `<slug>.record.json` (the result's
 `record`, pretty-printed) first, then `<slug>.md`, each through a temp file and a
 rename. The note frontmatter names the record in `record:` and carries `protocol:`.
+A v2 note also carries `intent:` (the `--ticket-key`, else the intent file name,
+else `none`) and `known_limitations`: a list that is empty unless Codex read a tree
+other than the reviewed revision. Codex reads the current checkout, so a
+`--commit` of an older commit, or a `--base`/`--commit` review with uncommitted
+changes in the working tree, gets a line saying so. A `path:line` evidence trace
+into an unchanged file then cites the checkout, not the reviewed revision.
 Consequences:
 
 - A slug is taken when either `<slug>.md` or `<slug>.record.json` exists, so a rerun

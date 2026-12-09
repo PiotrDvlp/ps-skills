@@ -103,9 +103,10 @@ Load references/calibration.md for the `calibration` invocation — corpus, scor
 Ticket text goes to OpenAI through Codex. Only an explicit `--ticket <KEY>` fetches a ticket: that flag is the user's consent, per run, to send the ticket text out. Do not detect a key from the branch name, the commit messages or the conversation.
 
 - Claude fetches the ticket with any available read-only Jira tool and writes the intent file: key, summary, description, the acceptance-criteria field when the ticket has one, and the `created` and `updated` timestamps. The skill cannot prove the text predates the code; the timestamps let the reader judge.
+- Write the intent file outside the repository, for example under `$TMPDIR`. Inside the repository, `--uncommitted` picks it up as an untracked file: the ticket then becomes part of the reviewed patch, and a `PASS` is capped when Codex does not list it in `checked`.
 - Comments are left out unless `--ticket-comments` is passed.
-- No Jira tool is available, or the fetch fails with `ALLOWLIST_VIOLATION`: say so in one line and run without intent. The record then has `intent_sha256: null`.
-- Pass the file to `prepare` as `--intent <file>`. The runner never sees `--ticket` or `--ticket-comments` and stays tool-agnostic; it copies the file into the bundle, so editing it afterwards has no effect.
+- No Jira tool is available, or the fetch fails with `ALLOWLIST_VIOLATION`: say so in one line and run without intent. The note then records `intent: none`.
+- Pass the file to `prepare` as `--intent <file> --ticket-key <KEY>`. The runner never sees `--ticket` or `--ticket-comments` and stays tool-agnostic: `--ticket-key` only names the source in the note's `intent:` field. The runner copies the file into the bundle, so editing it afterwards has no effect.
 
 Without an intent, the reviewer takes expected results from contracts and base behavior, and labels anything else `inferred-from-patch`.
 
@@ -129,6 +130,8 @@ shared_prompt_verified: true                               # duel mode only — 
 sandbox: read-only                                                       # machine-produced (runner emits it); no in-graph reader
 rubric: rubric-design.md | rubric-plan.md | rubric-code-v2.md | rubric-code.md | rubric-duel.md   # human-audit (rubric-code.md is code protocol v1)
 protocol: v1 | v2                                          # code mode only, from the runner result; human-audit
+intent: <ticket key> | <intent file name> | none           # code mode v2 only, from the runner result: where the expectations came from; human-audit
+known_limitations: [<text>, …]                             # code mode v2 only, from the runner result: e.g. Codex read HEAD or a dirty working tree, not the reviewed revision of a --commit/--base review; [] when none; human-audit
 record: <slug>.record.json                                 # code mode only; written by write-note.mjs next to the note; consumer: --previous in a repair round
 repo_root_resolved: true | false                                        # human-audit
 repo_read: ok | failed                                     # design/plan modes, from the runner JSON; human-audit — run-exec.mjs refuses a nested-Seatbelt run, so new notes say ok; failed appears in older notes only

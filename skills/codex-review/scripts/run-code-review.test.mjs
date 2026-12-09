@@ -214,6 +214,48 @@ test('v2/ intent source edited after prepare has no effect', () => {
   fake.cleanup(); intent.cleanup(); r.cleanup();
 });
 
+function frontmatterOf(prepareArgs, r) {
+  const prep = runner('prepare', [...prepareArgs, '--repo', r.dir]);
+  assert.equal(prep.status, 0, prep.stderr);
+  const protocol = prepareArgs.includes('v1') ? 'v1' : 'v2';
+  const fake = makeFakeCodex({ json: protocol === 'v1' ? goodResult() : goodResultV2() });
+  const res = runner('run', ['--bundle', JSON.parse(prep.stdout).bundle], { fakeDir: fake.dir });
+  fake.cleanup();
+  assert.equal(res.status, 0, res.stderr);
+  return JSON.parse(res.stdout).frontmatter;
+}
+
+test('v2/ frontmatter intent names the ticket key, the intent file or none', () => {
+  const r = dirtyRepo();
+  const intent = intentFile('AC-1: a.txt holds v2\n');
+  assert.equal(frontmatterOf(['--uncommitted'], r).intent, 'none');
+  assert.equal(frontmatterOf(['--uncommitted', '--intent', intent.path], r).intent, 'intent.md');
+  assert.equal(frontmatterOf(['--uncommitted', '--intent', intent.path, '--ticket-key', 'ABC-123'], r).intent, 'ABC-123');
+  const v1 = frontmatterOf(['--uncommitted', '--protocol', 'v1'], r);
+  assert.equal('intent' in v1 || 'known_limitations' in v1, false, 'v1 frontmatter is unchanged');
+
+  const bare = runner('prepare', ['--uncommitted', '--ticket-key', 'ABC-123', '--repo', r.dir]);
+  assert.match(bare.stderr, /^\[usage\] --ticket-key needs --intent/);
+  const bad = runner('prepare', ['--uncommitted', '--intent', intent.path, '--ticket-key', 'abc: x', '--repo', r.dir]);
+  assert.match(bad.stderr, /^\[usage\] --ticket-key/);
+  intent.cleanup(); r.cleanup();
+});
+
+test('v2/ known_limitations says when Codex read a tree other than the reviewed revision', () => {
+  const r = committedRepo();
+  const head = r.g('rev-parse', 'HEAD').trim();
+  assert.deepEqual(frontmatterOf(['--commit', 'HEAD'], r).known_limitations, []);
+  const older = frontmatterOf(['--commit', 'HEAD^'], r).known_limitations;
+  assert.equal(older.length, 1);
+  assert.match(older[0], new RegExp(`at HEAD ${head}, not at the reviewed revision`));
+  write(r.dir, 'a.txt', 'v3\n');
+  assert.deepEqual(frontmatterOf(['--uncommitted'], r).known_limitations, []);
+  const dirty = frontmatterOf(['--base', 'HEAD^'], r).known_limitations;
+  assert.equal(dirty.length, 1);
+  assert.match(dirty[0], /uncommitted changes/);
+  r.cleanup();
+});
+
 test('v2/ context reaches a v2 prompt delimited', () => {
   const r = dirtyRepo();
   const ctx = intentFile('npm test: 12 passed\n');
