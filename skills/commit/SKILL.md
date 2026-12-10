@@ -22,6 +22,12 @@ Work only with **unstaged** changes (working tree vs HEAD). Ignore any already-s
 except files you staged yourself in this task (for example for a `--staged` test-quality check):
 those belong to the scope, so name them in `git commit --only`.
 
+Check the git hooks before the first commit. When `package.json` has a `husky` prepare script
+and `.husky/_/pre-commit` is missing at the worktree root, git runs no pre-commit hook and
+lint-staged is skipped silently. If the user's `CLAUDE.md` has a `commit extension: <file>` line,
+read that file: it can name a setup command for this repo. Otherwise run `npx husky` in the
+worktree root. Commit only after `.husky/_/pre-commit` exists.
+
 ## Step 2 — Group into logical commits
 
 Apply these signals in priority order to form groups. A group is a set of files that share the same ticket, the same area, **and** the same change type.
