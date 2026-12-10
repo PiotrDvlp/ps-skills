@@ -5,142 +5,120 @@ description: "Use when Codex should act as an independent read-only reviewer of 
 
 # Codex Review
 
-You are running Codex as an isolated reviewer over a single artifact. Codex critiques; you (Claude Code) capture the output and write the review note. The boundary is load-bearing — Codex is read-only and never writes files; this skill is the only writer.
+Codex runs read-only and only critiques. This skill (Claude Code) writes the review note, either with `Write` or through `scripts/write-note.mjs`. Codex never writes files.
 
 ## Invocation forms
 
-Treat the following as the canonical entry points:
-
 - `/codex-review design <path-to-file.md>`
 - `/codex-review plan <path-to-file.md>`
-- `/codex-review code` (= diff vs HEAD via `--uncommitted`)
+- `/codex-review code` (diff vs `HEAD` via `--uncommitted`)
 - `/codex-review code --base <branch>`
 - `/codex-review code --commit <sha>`
-- `/codex-review code --deep` (= same model at `-c model_reasoning_effort="xhigh"` for hard correctness/security work)
-- `/codex-review calibration [--filter <id>] [--model <m>] [--deep] [--threshold <recall>]`
-  — measure the reviewer against the known-verdict corpus (`references/calibration/`):
-  recall/precision over planted defects and clean diffs. Read-only measurement by default;
-  `--threshold` turns it into a gate. See `references/calibration.md`.
-- `/codex-review design <path> --deep` / `/codex-review plan <path> --deep` (same effort raise, via the `codex exec` form)
+- `/codex-review code --deep` (same model at `-c model_reasoning_effort="xhigh"` for hard correctness or security work)
+- `/codex-review code --ticket <KEY> [--ticket-comments]` (ticket text as the intent; see "Ticket as intent")
+- `/codex-review code --intent <file>` (a spec excerpt or interface contract as the intent)
+- `/codex-review code --previous <slug>.record.json --base <record base_sha>` (repair round)
+- `/codex-review design <path> --deep` / `/codex-review plan <path> --deep`
 - `/codex-review duel <path-to-brief.md>` (blind two-track design generation)
+- `/codex-review calibration [--filter <id>] [--model <m>] [--deep] [--protocol v1|v2] [--threshold <recall>]`: a smoke check over the known-verdict corpus in `references/calibration/` (planted defects found, clean diffs passed). It confirms that the runner, schema and model work end to end. It cannot rank models or rubrics: judge a real effect with the `## Comparison` count in `references/follow-up.md`. It is read-only measurement unless `--threshold` makes it a gate.
 
-Common flags:
-- `--model <name>` — model override. Default `gpt-6.1-sol` for all modes, including `--deep` (`DEFAULT_MODEL` in `scripts/code-review-core.mjs`; switched from `gpt-5.6-sol` on 2026-11-08 after calibration scored both at TP 8, FP 0 over two runs).
-  - Allowed: `gpt-6.1-sol` (latest workhorse), `gpt-6-astra` (frontier tier), `gpt-6-sol`, `gpt-6.1-terra`, `gpt-6-luna`, `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna` (`ALLOWED_MODELS`, the same list as second-view's). Upgrade with `--model gpt-6-astra` for high-risk correctness or security work when its extra cost is justified. Cheaper tiers are for calibration experiments, not production review defaults. Measure a new tier with `calibration` before making it the default.
-  - **`gpt-5.6-pro` is not usable here** — verified 2026-08-06, it returns HTTP 400 `invalid_request_error`: "The 'gpt-5.6-pro' model is not supported when using Codex with a ChatGPT account." Reject it with a one-line error instead of burning a run on it.
-- `--deep` — raises reasoning effort to `xhigh` on the already-resolved model. It never changes the selected model — use `--model gpt-6-astra --deep` for a high-risk review. Without `--deep`, the runners pin the effort: `high` in code mode, `medium` in design and plan modes; duel mode passes none (model default). Every runner passes `--ignore-user-config`, so `~/.codex/config.toml` sets neither the model nor the effort.
-  - Valid in `code`, `design`, and `plan` modes. **Reject `--deep` in `duel` mode** with a one-line error: it would raise effort on the Codex track only, and a stronger generator on one side is the exact asymmetry the blindness invariant forbids (see `references/invocation-duel.md`).
-  - Every mode's spoke must actually apply the override when `--deep` is passed. If a spoke does not, do **not** record `reasoning_effort: xhigh` — the frontmatter would claim an effort the run never used.
-- `--claude-model <name>` — duel mode only: Claude-side subagent model, one of `sonnet | opus | haiku | fable`. Default: omit to inherit the session model.
-- `--repo <path>` — explicit repo root for `-C` (design/plan modes); overrides plan frontmatter and `git rev-parse`
-- `--out <path>` — output path override
-- `--force` — skip the soft-warn size guardrail and the plan-mode acceptance-criteria gate
+Flags:
+
+- `--model <name>` (all modes): default `gpt-6.2-astra`, also with `--deep` (`DEFAULT_MODEL` in `scripts/code-review-core.mjs`).
+  - Allowed (`ALLOWED_MODELS`): `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-sol`, `gpt-6-astra`, `gpt-6-sol`, `gpt-6.1-terra`, `gpt-6-luna`, `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna`. Cheaper tiers are for calibration experiments, not production review defaults. Judge a new default in real use with the `## Comparison` count.
+  - `gpt-5.6-pro` is not usable: Codex refuses it on a ChatGPT account. Reject it with a one-line error and do not start a run.
+- `--deep` (code, design, plan, calibration): raises reasoning effort to `xhigh` on the resolved model. It never changes the model. Without it the runners pin `high` in code mode and `medium` in design and plan modes; duel mode passes no effort (model default).
+  - **Reject `--deep` in duel mode** with a one-line error: it would raise effort on the Codex track only, the asymmetry the blindness invariant forbids.
+  - Take `reasoning_effort` for the note from the runner result, never from the flag.
+- `--protocol v1|v2` (code, calibration): review protocol, default `v2`. `v1` is the rollback path with the v1 rubric and schema. A repair round (`--previous`) needs `v2`.
+- `--intent <file>` (code, v2): text written before the code, sent as delimited data ahead of the patch. A missing, empty or whitespace-only file aborts with `no_intent`.
+- `--ticket <KEY>` / `--ticket-comments` (code, skill level): Claude fetches the ticket and writes the intent file; the runner never sees these flags. See "Ticket as intent".
+- `--previous <record.json>` (code, v2): repair round against the record of an earlier round.
+- `--context <file>` (code, `run` phase): verification already performed. See hard rule 2.
+- `--filter <id>`, `--threshold <recall>` (calibration only): one fixture; exit 1 when recall is below the value.
+- `--claude-model <name>` (duel): model of the Claude-track subagent, one of `sonnet | opus | haiku | fable`. Omit it to inherit the session model.
+- `--repo <path>` (design, plan; duel only when the user passes it): repo root for `-C`; overrides plan frontmatter and `git rev-parse`. See `references/repo-root.md`.
+- `--out <path>` (all review modes): output path override. See `references/output-routing.md`.
+- `--force`: skips the size question, the plan acceptance-criteria gate (`check-plan.mjs` exit 1) and the thin-brief question in duel mode. It never skips the hard size refusal or `check-plan.mjs` exit 2.
 
 ## Hard rules (refuse if violated)
 
-1. Codex always runs with `-s read-only`. **Reject any `--sandbox` override** with a one-line error and stop.
-2. **Never prefill Codex with conversation history**, memory, or notes. The prompt is artifact + rubric, plus in code mode an optional `run --context <file>` holding verification the caller already performed (measured results, not opinions or direction); the runner frames it as data that cannot waive a rubric item.
-3. **Refuse to run `codex apply`, `codex exec workspace-write`, or any writing Codex subcommand** under this skill. `codex exec` **under `-s read-only`** is permitted — it is how design, plan, duel, and (since 2026-08-15) code mode all invoke Codex. The rule that matters is the sandbox, not the subcommand name: `codex review` was never safer than `codex exec`, it was merely narrower, and it could not carry a rubric.
-4. **Hard refuse** if the target artifact is ≥500 KiB. Suggest the user decompose it into smaller artifacts.
-5. **Duel mode: both generators get rubric + brief and nothing else.** No conversation history, no hot-cache notes, no memory, no cross-feeding of one proposal into the other. Any per-side prompt asymmetry defeats the mode — refuse and restate the brief-only rule. Codex's read-only sandbox (rule 1) still applies to the duel's Codex track.
+1. Codex always runs with `-s read-only`. Without that flag Codex silently takes `sandbox_mode` from `~/.codex/config.toml`, which can let it edit the files it judges. **Reject any `--sandbox` override** with a one-line error and stop.
+2. **What Codex receives.** This table is the complete list. Each extra input reaches Codex as delimited data and cannot change the rubric or waive a rubric item.
+
+   | Input | Mode | Phase | Content |
+   |---|---|---|---|
+   | target artifact + rubric | design, plan, code | — | the file or patch, and its `references/rubric-*.md` |
+   | brief + `references/rubric-duel.md` | duel | — | the shared prompt file, identical for both tracks |
+   | `--context <file>` | code | `run` | verification the caller already performed: measured results, not opinions or direction |
+   | `--intent <file>` | code, v2 | `prepare` | text written before the code. Ticket text only with an explicit `--ticket` |
+   | `--previous <record.json>` | code, v2 | `prepare` | this skill's own record of an earlier round |
+
+   Never send conversation history, memory, stored or hot-cache notes, or Claude's draft conclusions. This rule limits what the skill sends, not what Codex reads: `-s read-only` restricts writes only, and Codex can read the whole filesystem. Treat reviewer isolation as best effort, and discount a review that cites context it was never handed.
+3. **Refuse `codex apply`, `codex exec` with a writing sandbox, and any writing Codex subcommand.** `codex exec` under `-s read-only` is the permitted invocation in every mode. If the user wants fixes applied, they run `codex apply` themselves.
+4. **Refuse a target of 500 KiB (512000 bytes) or more, even with `--force`.** Suggest that the user split it into smaller artifacts.
+5. **Duel mode: both generators get the rubric and the brief, nothing else.** No conversation history, notes or memory, and no cross-feeding of one proposal into the other. Refuse any per-side prompt difference and restate the brief-only rule. Rule 1 also applies to the duel's Codex track.
+6. Do not fix any issue Codex raises, and never edit the target file.
 
 ## Pre-flight checks
 
-Before invoking Codex, run these in order. Stop with a clear error message if any fails:
+Run these in order before Codex starts. Stop with a clear message when one fails.
 
-1. `command -v codex` — verify the Codex CLI is installed. If missing: tell the user to install Codex CLI 0.130.0+.
-2. Verify the target exists:
-   - `design` / `plan` mode: `test -f <target-path>` ; if missing, abort.
-   - `code` mode: `git rev-parse --is-inside-work-tree` from cwd; if not in a git repo, abort.
-   - `plan` mode only, after the file exists: run `node "${CLAUDE_SKILL_DIR}/scripts/check-plan.mjs" <target-path>`. `${CLAUDE_SKILL_DIR}` is the directory holding this file; resolve it yourself where it is not substituted (inside `references/`, or under Codex). Exit 1 means the plan's acceptance criteria are not executable (no command, no expected output, or an unresolved placeholder), a `Task N` section has no verification command or expected result, a `Task N` that adds a test, scanner, verifier or gate has no `Negative proof:` line with a command expected to fail, or a test/typecheck/build is piped into tail/grep/head without `pipefail`; print the script's findings verbatim and stop without calling Codex, unless `--force` was passed. Exit 2 means the file could not be read; stop, `--force` does not apply. Fixing these first saves the Codex round that would only report rubric item 6.
-3. Soft warn if the target artifact size ≥50 KiB (`wc -c <target>`); suggest decomposition. At or above 50 KiB, stop and ask unless `--force` was passed.
-4. Hard refuse if the target artifact size ≥500 KiB. Stop.
-5. For `code` mode only: check for a `## Review mode` heading in **either** `<repo-root>/AGENTS.md` **or** `~/.codex/AGENTS.md` — Codex merges the global file into every session, so the global one covers all repos. Warn only if the heading is in neither (continue anyway). This section is the only lever that exists on what Codex reads; see the sandbox gotcha below for why. The heading alone is not enough: the section must define review mode by the prompt (this skill's runners use `codex exec`, not `codex review`), or it never applies.
-6. For `duel` mode only: the brief must be self-contained. If it lacks a clear problem statement, constraints, OR success criteria (judged loosely, not by literal headings), warn that a thin brief produces divergence noise rather than signal, and continue only on user confirmation or `--force`.
-
-## Gotchas
-
-- **Code mode does not use `codex review` and has no transcript to parse. Do not reintroduce one.** Why this matters: `codex review`'s `[PROMPT]` argument is mutually exclusive with `--uncommitted`, `--base`, and `--commit`, so code mode could never deliver a rubric — and across 81 notes written that way the structured branch fired **zero** times (25 PASS-shaped, 55 unstructured `NEEDS-WORK` fallback). `NEEDS-WORK` meant only "Codex returned prose", and the whole transcript-parsing protocol existed to compensate for the missing rubric. Code mode now runs `scripts/run-code-review.mjs`, which gets a strict `--output-schema` and validates every finding against the reviewed patch. See `references/invocation-code.md`.
-- **A code-mode `PASS` means every path in scope was reviewable and checked.** Why this matters: binary and submodule changes have no citable line, and a reviewer can return a clean `PASS` after a few tool calls without examining every file. The runner records `unreviewable_paths` and `unchecked_paths` (changed files missing from the reviewer's `checked` list) and caps `final_verdict` at `NEEDS-WORK` when either is non-empty, while preserving `reviewer_verdict` verbatim. Report both; do not collapse them.
-- **The rubric must not discourage findings.** Why this matters: on 2026-11-09, 7 of 8 real reviews returned PASS while `/code-review` found defects in the same changes. The rubric said an unanchored citation rejects the whole run (false since unanchored findings are kept) and called an empty PASS "expected"; the global `~/.codex/AGENTS.md` Pushback contract ("Don't stack objections") also reached the reviewer. Keep the rubric's anchoring rule and cap honest, and measure a rubric change with `calibration`.
-- **`-s read-only` is non-negotiable: without it the reviewer silently inherits `sandbox_mode` from `~/.codex/config.toml` (`workspace-write` today), with no error.** Why this matters: the flag is the only thing making the reviewer read-only; an omission yields a reviewer that can edit the very files it is judging — the boundary this skill is built on — and nothing in the output reveals it. Do not rely on the config default being the mild one. There is no read-scoping counterpart: the sandbox governs writes only, so `AGENTS.md` is the only lever on what Codex reads.
-- **Reject `--sandbox` overrides, `codex apply`, `codex exec workspace-write`, and any writing Codex subcommand under this skill; `codex exec` under `-s read-only` is the permitted invocation.** Why this matters: the read-only sandbox is what makes Codex a trustable independent reviewer in this skill's design. Any write capability collapses the boundary that justifies the skill's existence — at that point the user should run `codex apply` themselves. (From the `## Hard rules` section.)
-
-- **Never hand-write a `codex exec` line; call a runner.** Why this matters: design, plan and duel modes used to type the command by hand, with no model check, effort inherited from the user config, and a log grep for blind runs that matched its own prompt echo. `scripts/run-exec.mjs` builds the argv, checks the result and prints JSON; `scripts/run-code-review.mjs` does the same for code mode.
-- **`--ignore-user-config` is on every Codex call.** Why this matters: under `-s read-only` Codex still loads every MCP server and plugin from `~/.codex/config.toml`, so a reviewer could query Jira, Slack or drive computer use. The flag drops them; `AGENTS.md` files still load (probe 2026-11-08, codex-cli 0.167.0).
+1. `command -v codex`. If missing, tell the user to install Codex CLI 0.130.0 or later.
+2. Target:
+   - design / plan / duel: `test -f <target-path>`; abort if missing.
+   - code: `git rev-parse --is-inside-work-tree` from cwd; abort outside a git repo.
+3. Plan mode only: `node "${CLAUDE_SKILL_DIR}/scripts/check-plan.mjs" <target-path>`. `${CLAUDE_SKILL_DIR}` is the directory holding this file; resolve it yourself where it is not substituted (inside `references/`, or under Codex).
+   - Exit 1: the plan fails a check. Print the script's findings verbatim and stop without calling Codex, unless `--force` was passed.
+   - Exit 2: the file could not be read. Stop; `--force` does not apply.
+4. Size of a design, plan or duel file (`wc -c <target>`):
+   - 512000 bytes or more: refuse (hard rule 4), even with `--force`.
+   - 51200 to 511999 bytes: give the size, suggest splitting, and ask before you continue, unless `--force` was passed.
+   - Code mode: `prepare` measures the patch and applies the same limits (`references/invocation-code.md`).
+5. Code mode only: look for a `## Review mode` heading in `<repo-root>/AGENTS.md` or `~/.codex/AGENTS.md` (Codex merges the global file into every session). If neither has it, warn and continue. `AGENTS.md` is the only control over what Codex reads. The section must recognize review mode from the prompt, because the runners call `codex exec`, not `codex review`.
+6. Duel mode only: the brief must state a problem, constraints and success criteria (judged loosely, not by literal headings). If one is missing, warn that a thin brief produces divergence noise, and continue only after the user confirms or with `--force`.
 
 ## Running Codex
 
-Run every runner (`run-code-review.mjs run`, `run-exec.mjs`, `run-calibration.mjs run`) as one bare Bash call with `run_in_background: true`, exactly as its command block shows it: no `cd`, `;`, `&&`, `||`, pipe, redirection (except `2>&1`), subshell or prefix. Only a bare call matches a `sandbox.excludedCommands` entry for the runner; any other shape runs inside the Claude Code sandbox, and the runner refuses with `nested_sandbox`. If a bare call still refuses with `nested_sandbox` (no entry for it), rerun it with `dangerouslyDisableSandbox: true` where the session allows that; where it does not (`allowUnsandboxedCommands: false`), give the user the same line to run with a `!` prefix. Then wait for the completion notice. Do not poll and do not run Codex in the foreground.
+Never type a `codex exec` line by hand: call a runner. `scripts/run-code-review.mjs` serves code mode, `scripts/run-exec.mjs` design, plan and the duel's Codex track, and `scripts/run-calibration.mjs` calibration. The runners build the argv, check the model and the result, and print JSON. Each runner passes `--ignore-user-config`, so `~/.codex/config.toml` sets no model, effort, MCP server or plugin for the reviewer. `AGENTS.md` files still load.
 
-- Why background: 338 `codex exec` runs, Oct–Nov 2026, took a median 90–135 s and up to 577 s for reviews, 170–210 s median for proposals. The foreground Bash default timeout is 120 s and its maximum is 600 s, below the runners' 900 s timeout. A background call has no such cap.
-- Why outside the sandbox: Codex's `-s read-only` is a Seatbelt sandbox, and Seatbelt cannot nest inside the Claude Code sandbox; the runners refuse such a run (`nested_sandbox`), and code mode would otherwise review blind. Codex's own `-s read-only` still binds.
+Run every call that starts Codex (`run-code-review.mjs run`, `run-exec.mjs`, `run-calibration.mjs run`) as one bare Bash call with `run_in_background: true`, exactly as its command block shows it: no `cd`, `;`, `&&`, `||`, pipe, redirection (except `2>&1`), subshell or prefix. Only a bare call matches a `sandbox.excludedCommands` entry for the runner. Any other shape runs inside the Claude Code sandbox, and the runner refuses with `nested_sandbox`. If a bare call still refuses with `nested_sandbox` (no entry for it), rerun it with `dangerouslyDisableSandbox: true` where the session allows that. Where it does not (`allowUnsandboxedCommands: false`), give the user the same line to run with a `!` prefix. Then wait for the completion notice. Do not poll, and do not run Codex in the foreground.
 
-## Resolution and invocation (spokes)
+- Background, because a review can take longer than the foreground Bash maximum (600 s); the runners allow 900 s.
+- Outside the Claude Code sandbox, because Codex's `-s read-only` is a Seatbelt sandbox that cannot nest inside it; Codex would review blind. Codex's own `-s read-only` still applies.
 
-Load references/repo-root.md for the `-C <repo-root>` resolution order used by design/plan modes.
-Load references/output-routing.md for the `--out` flag and the notes-root routing.
-Load references/invocation-design-plan.md for the `run-exec.mjs` runner used by design/plan modes (and the duel's Codex track).
-Load references/invocation-code.md for the two-phase `run-code-review.mjs` protocol used by code mode (prepare → size decision → run → write-note).
-Load references/rubric-duel.md for the shared proposal rubric given verbatim to both duel generators.
-Load references/invocation-duel.md for the duel parallel-blind execution protocol and synthesis structure.
-Load references/calibration.md for the `calibration` invocation — corpus, scoring, and interpretation (recall/precision over known-verdict diffs).
+## References
 
-## Writing the review note
+Read each file before the action named in its row.
 
-The note is written by THIS skill (Claude), not by Codex. Codex is read-only.
+| File | Mode | Read before |
+|---|---|---|
+| `references/invocation-code.md` | code | any Jira fetch, `prepare`, and any edit of a `rubric-code*.md` file |
+| `references/invocation-design-plan.md` | design, plan | starting `run-exec.mjs` |
+| `references/repo-root.md` | design, plan | choosing `--repo` |
+| `references/invocation-duel.md` | duel | building the shared prompt |
+| `references/rubric-duel.md` | duel | building the shared prompt (it goes in verbatim) |
+| `references/calibration.md` | calibration | starting `run-calibration.mjs` |
+| `references/output-routing.md` | all review modes | choosing where the note goes |
+| `references/note-format.md` | all review modes | writing the note (code mode: calling `write-note.mjs`) |
+| `references/follow-up.md` | all review modes | acting on a review, comparing it with `/code-review`, deciding on another round, or passing `--previous` |
 
-Frontmatter:
+## Ticket as intent
 
-```yaml
----
-title: "Codex review — <target or git ref>"                               # cross-graph (log.md entry line, note listings)
-source: codex-review                                                     # cross-graph (note discovery / skill attribution)
-mode: design | plan | code | duel                                        # machine-produced (writer hardcodes it); no in-graph reader
-target: <path or git ref>                                                # human-audit
-model: <model id used>                                                   # human-audit
-reasoning_effort: xhigh | high | medium | model-default    # from the runner result; code high|xhigh, design/plan medium|xhigh, duel model-default; older notes say config-inherit   # human-audit
-claude_model: <claude model id or "session-inherit">      # duel mode only   # human-audit
-shared_prompt_sha256: <sha256 of the shared prompt file>   # duel mode only — build-time input to verify-duel-symmetry.mjs (passed as --recorded-sha); the note copy is human-audit evidence
-shared_prompt_verified: true                               # duel mode only — set only after the verify script passed   # human-audit (synthesis self-check evidence)
-sandbox: read-only                                                       # machine-produced (runner emits it); no in-graph reader
-rubric: rubric-design.md | rubric-plan.md | rubric-code.md | rubric-duel.md   # human-audit
-repo_root_resolved: true | false                                        # human-audit
-repo_read: ok | failed                                     # design/plan modes, from the runner JSON; human-audit — run-exec.mjs refuses a nested-Seatbelt run, so new notes say ok; failed appears in older notes only
-date_added: YYYY-MM-DD                                                   # cross-graph (log.md entry, note listings)
-tags: [codex-review, <mode>]                                             # cross-graph (note discovery)
----
-```
+Ticket text goes to OpenAI through Codex. Only an explicit `--ticket <KEY>` fetches a ticket: that flag is the user's consent, per run, to send the ticket text out. Do not take a key from the branch name, the commit messages or the conversation, even when a Jira tool is available. Write the intent file outside the repository, for example under `$TMPDIR`: inside it, `--uncommitted` picks the file up as untracked, so the ticket becomes part of the reviewed patch. The rest of the procedure is in `references/invocation-code.md`.
 
-**Every frontmatter field names its consumer at introduction** — an in-graph job (a script that reads it back), a named downstream workflow, or explicitly "human audit". A field with no consumer doesn't get added: frontmatter is where dead arrows accrete.
+## Writing the note
 
-Body:
+Each mode has one writer:
 
-- **Design / plan modes** — the validated Codex output (Verdict / Issues / Unresolved assumptions / Counter-questions), unchanged. The two required headings come from the rubric and Codex emits them directly.
-- **Code mode** — written by `scripts/write-note.mjs` from the runner's result object, not by hand. It renders `## Verdict`, `## Issues`, `## Checked` (each file the reviewer examined and how), an `## Incomplete coverage` section when `unreviewable_paths` or `unchecked_paths` is non-empty, and `## Unresolved assumptions` when present; the shared routing calls it with `--no-log` and prepends the log entry per "Log integration", and only an extension may let the writer prepend the entry itself. Do not compose this body manually; the writer refuses on a failed run and that gate is the point.
-- **Duel mode** — the synthesis produced by *Invocation — duel mode* Step 4 (`## Verdict` / `## Synthesis` / `## Convergence` / `## Divergence` / `## Discarded`), followed by `## Appendix A — Claude proposal` and `## Appendix B — Codex proposal`, each holding that generator's raw unedited proposal.
+- **Code mode:** `scripts/write-note.mjs` writes the note and its record. Never write or edit a code note body by hand; the writer refuses on a failed run, and that gate is the point.
+- **Design, plan and duel modes:** Claude writes the note with `Write`.
 
-**Never truncate the issue list after the fact.** The rubric caps at 10 issues upstream. If Codex returns more than 10:
-- Write all of them.
-- Append a one-line warning at the end of the note: `> [!warning] Codex returned N > 10 issues; rubric cap not held.`
-
-Write the file with `Write`. If a file with the same path already exists, append a `-2`, `-3`, ... suffix.
-
-## Log integration
-
-Only when the user's `CLAUDE.md` has an `Activity log: <file>` line and that file exists. Prepend one entry immediately after the `<!-- log:entries -->` sentinel:
-
-```markdown
-## [<date>] codex-review | <title> → [[<slug>]]
-```
-
-Use `Read` first (the file changes frequently), then `Edit` with `replace_all: false` on the sentinel line. If the sentinel is missing, say so in one sentence and keep the note; do not append elsewhere. No `Activity log:` line: skip this section.
-
-The shared code-mode routing always passes `--no-log` to the writer and prepends the entry here. Only a `codex-review extension:` file may omit `--no-log`, and then only for a notes root that holds its own `log.md`, so the writer's all-or-nothing note-plus-log handoff applies.
+`references/output-routing.md` decides the path and the log entry. `references/note-format.md` gives the frontmatter, the body per mode, and the collision rule.
 
 ## Confirmation message
 
-After writing, respond with a one-line summary:
+After the note is written, reply with one line:
 
 ```
 Codex review saved to <absolute-path> (verdict: <VERDICT>, issues: <count>)
@@ -152,36 +130,6 @@ For `duel` mode, use instead:
 Design duel saved to <absolute-path> (verdict: <winner-or-hybrid>, convergence points: <N>, divergence points: <M>)
 ```
 
-Then stop. Do not auto-iterate, do not address the issues, do not re-invoke Codex. The user (or Claude in the next turn) decides what to act on.
+When the note is in a temp directory, say so in the same reply (`references/output-routing.md`).
 
-## Recording dispositions
-
-Whoever later acts on the review (fixing the plan before presenting it, or deciding not to) appends one section to the review note, one line per issue, numbered by its position in `## Issues`:
-
-```markdown
-## Disposition
-
-- #1 accepted: <what changed, where>
-- #2 rejected: <why the finding does not hold, with evidence>
-```
-
-- Every issue gets a line; `rejected` always carries a reason.
-- Reject a finding that rests on a repo the reviewer could not read only after checking the claim yourself.
-- Keep this exact line shape: tooling that mines review notes can then skip `#N rejected` issues, so a known-wrong finding is not learned from. Free-prose dispositions are not parsed.
-
-## Repeat rounds on the same target
-
-Before deciding on another round for a target that already has a review note (same slug with a `-2`, `-3` … suffix), compare the new issues with every earlier round's issues and dispositions:
-
-- **Repeat:** the theme already appeared in an earlier round and was marked accepted — baseline ordering, acceptance wording, step atomicity, gate or data prerequisites, reworded.
-- **Stop when every new issue is a repeat or a verification-process WARNING.** Record them in `## Disposition`, then tell the user in one line which themes keep coming back, so they decide whether the plan or the reviewer is wrong. Do not start round N+1 on your own.
-- **A new BLOCKER on substance** (wrong behaviour, missing requirement, security, data loss) always justifies another round.
-
-Why: one plan review ran 5 rounds and 36 issues, still BLOCKER at round 5, with the same three themes recurring every round; every finding was acted on, so the cost was rounds, not false positives.
-
-## Boundaries
-
-- Do not auto-fix any issue Codex raises. Apply is a separate concern.
-- Do not edit the target file under any circumstance.
-- Do not pass conversation history, hot-cache notes, or memory entries to Codex. Artifact + rubric only. **This constrains what this skill sends, not what Codex reads.** `-s read-only` is a *write* sandbox: verified 2026-08-06 on Codex 0.144.5, it grants `access: read` on `{kind: root}` — the whole filesystem. Codex shells out during a review and has been observed self-loading a personal hot-cache note unprompted. Treat reviewer isolation as a best-effort property of the prompt, not an enforced one, and discount a review that cites context it was never handed.
-- Do not invoke Codex more than once per `/codex-review` call. Each invocation = one round. If the user wants another pass, they reinvoke explicitly.
+Then stop. Do not iterate, do not address the issues, do not start Codex again. The user (or Claude in the next turn) decides what to act on. A review or a duel is one Codex round per invocation; another round needs a new invocation from the user. Rerunning a runner that refused with `nested_sandbox` before Codex started is not a second round, and neither is the `run --bundle <same dir>` retry after `codex_failed` or `timeout` that `references/invocation-code.md` prescribes. Calibration is the exception: its runner makes one Codex call per fixture.

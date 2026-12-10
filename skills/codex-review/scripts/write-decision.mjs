@@ -10,13 +10,14 @@
  * @param {string}      input.slug        note basename without extension
  * @param {string[]}    input.existing    paths that already exist in baseDir
  * @param {boolean}     input.confirmed   user confirmed an 'unknown' namespace
- * @returns {{shouldWrite: boolean, path: string|null, logLine: string|null, reason: string}}
+ * @returns {{shouldWrite: boolean, path: string|null, recordPath: string|null, logLine: string|null, reason: string}}
  */
 export function decideWrite({ result, routing, baseDir, slug, existing = [], confirmed = false }) {
   if (!result || result.ok !== true) {
     return {
       shouldWrite: false,
       path: null,
+      recordPath: null,
       logLine: null,
       reason: result?.error ? `run failed: ${result.error}` : 'run failed or produced no result',
     };
@@ -25,23 +26,25 @@ export function decideWrite({ result, routing, baseDir, slug, existing = [], con
     return {
       shouldWrite: false,
       path: null,
+      recordPath: null,
       logLine: null,
       reason: 'namespace classified unknown and the user has not confirmed a destination',
     };
   }
 
-  // Never overwrite: two reviews on the same target on the same day are two runs.
-  let candidate = `${baseDir}/${slug}.md`;
+  // An orphan record (a crash between the record and the note) also takes its slug.
+  let stem = slug;
   let n = 2;
-  while (existing.includes(candidate)) {
-    candidate = `${baseDir}/${slug}-${n}.md`;
+  while (existing.includes(`${baseDir}/${stem}.md`) || existing.includes(`${baseDir}/${stem}.record.json`)) {
+    stem = `${slug}-${n}`;
     n += 1;
   }
 
   return {
     shouldWrite: true,
-    path: candidate,
-    logLine: `## [${result.date}] codex-review | ${result.title} → [[${candidate.split('/').pop().replace(/\.md$/, '')}]]`,
+    path: `${baseDir}/${stem}.md`,
+    recordPath: `${baseDir}/${stem}.record.json`,
+    logLine: `## [${result.date}] codex-review | ${result.title} → [[${stem}]]`,
     reason: 'ok',
   };
 }

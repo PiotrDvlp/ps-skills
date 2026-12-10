@@ -10,15 +10,23 @@ This is the "feed the evaluator known-good and known-bad cases" step from the
 loop-engineering literature — the one check neither the harness nor the mutation gate can
 replace, because the reviewer is a model, not a function.
 
+**This set is a smoke check, not a ranking tool.** On 2026-12-09 the set was found unable to
+rank models: it scored `gpt-5.6-sol` and `gpt-6.1-sol` the same, while on real code-mode
+reviews `gpt-5.6-sol` returned PASS on 45% of 177 reviews and `gpt-6.1-sol` on 67% of 30
+(different diffs per model, so a signal, not a controlled measurement). Use it to confirm that
+the runner, the schema and a model tier work end to end and that obvious defects are still
+caught. Compare models on real reviews, not on this corpus.
+
 ## Invocation
 
 ```bash
-node "${CLAUDE_SKILL_DIR}/scripts/run-calibration.mjs" run [--filter <id>] [--model <m>] [--deep] [--threshold <recall>]
+node "${CLAUDE_SKILL_DIR}/scripts/run-calibration.mjs" run [--filter <id>] [--model <m>] [--deep] [--protocol v1|v2] [--threshold <recall>]
 node "${CLAUDE_SKILL_DIR}/scripts/run-calibration.mjs" dry-run [--filter <id>]
 ```
 
 `run` spends one real Codex call per fixture (12 by default; `--filter` picks one).
-`dry-run` materializes + prepares only — it spawns no Codex and is what the test suite
+`--protocol v1|v2` is passed to the runner's `prepare`; without it the runner's default
+(`v2`) applies. `dry-run` materializes + prepares only — it spawns no Codex and is what the test suite
 runs. Both scripts' paths are relative to the skill directory.
 
 ## How a fixture is reviewed
@@ -36,11 +44,19 @@ and bundles for inspection.
 - Confusion matrix TP/FN/FP/TN; **recall** = TP/(TP+FN) — does it flag what should be
   flagged?; **precision** = TP/(TP+FP) — does it flag what should not be?; clean-pass rate
   = TN/(TN+FP).
-- **Defect attribution** (heuristic): each buggy fixture lists `defects` with keywords; a
-  defect counts as found when any finding's text mentions the keyword (case-insensitive).
-  A finding that names the exact boundary value (`100`) or the throwing call (`toFixed`)
-  is credited; the report shows per-fixture found/missing so a verdict that is right for
-  the wrong reason is visible.
+- **Scoring reads the record**, not the Markdown note. `candidatesFromRecord(record)` takes
+  the runner's `record` and returns `{ status, severity, text }` per candidate. For a `v2`
+  record these are `result.candidates`, with text = title, trigger, actual and impact joined
+  by newlines. For a `v1` record every `result.issues` item is a `confirmed` candidate with
+  text = title + body. The protocol comes from `record.protocol`.
+- **Defect attribution** (heuristic): each buggy fixture lists `defects` with keywords. The
+  planted defect is found when at least one **confirmed** candidate's text contains at least
+  one of the fixture's keywords (case-insensitive). `unverified` and `refuted` candidates earn
+  no credit. A finding that names the exact boundary value (`100`) or the throwing call
+  (`toFixed`) is credited; the report keeps the per-keyword found/missing list as detail so
+  a verdict that is right for the wrong reason is visible.
+- **False positive (FP)** = a clean fixture whose final verdict is not `PASS`. The report
+  also counts **unsupported confirmations**: confirmed candidates on clean fixtures.
 - **Depth**: each fixture line shows the reviewer's tool calls and reasoning tokens, read
   from the Codex session rollout (`review_depth`). The corpus does not test depth yet:
   every fixture, `caller-*` included, is solved in a few calls, so a shallow tier passes
