@@ -60,6 +60,7 @@ A call with `cd`, `;`, `&&`, `||`, a pipe, redirection or a subshell does not ma
 | `teeth-build` | Builds an approved plan task by task: red-first tests from a separate writer, locked test files, scope and removed-test checks, and a Stryker gate on each task's changed lines, and a fresh reviewer per task whose blocking finding stops the commit | Node 22+, vitest 3; Stryker 10 installed outside the repo by `setup` |
 | `state-audit` | Finds explicit and implicit state machines, records reachable invalid states with evidence, rechecks them after code changes, and prepares owner-selected fix packets | Node 22+ for the validator |
 | `skeleton-plan` | Implementation plans as files, interfaces and test cases; the code is spliced into a scratch copy of the repo and typechecked before you see it | Node 22+, `git`, macOS/Linux; TypeScript from the repo or `setup` |
+| `mr-tribunal` | Reviews one GitLab MR with several Orca workers (`code-review`, `codex-review`, and `state-audit` on risky paths), checks every surviving finding against the MR's pinned revisions, and writes paste-ready review comments; never posts | Orca, authenticated `glab`, Codex CLI 0.130+, a `mr-tribunal projects:` file |
 
 ## Principles
 
@@ -98,7 +99,7 @@ This costs about 170 lines of context per session. Without the line, the skill i
 
 `commit` and `dual-branch-finish` share the read-only MR verifier `skills/dual-branch-finish/scripts/verify-mr.mjs` (`--help`). `dual-branch-finish` also uses `skills/dual-branch-finish/scripts/twin-parity.mjs` (`--help`), which compares two pushed twin branches by stable patch-id.
 
-Seven optional lines in your `~/.claude/CLAUDE.md`:
+Eight optional lines in your `~/.claude/CLAUDE.md`:
 
 ```
 Notes root: /absolute/path/to/your/notes
@@ -108,7 +109,10 @@ codex-review extension: /absolute/path/to/a-markdown-file.md
 state-audit extension: /absolute/path/to/a-markdown-file.md
 prove-ui projects: /absolute/path/to/a-directory
 commit extension: /absolute/path/to/a-markdown-file.md
+mr-tribunal projects: /absolute/path/to/a-markdown-file.md
 ```
+
+`mr-tribunal projects:` names a Markdown file with one table row per project: name, GitLab host and project path, repo root, MR source (`glab`, or `user` when `glab` has no login for that host), review rules files in reading order, and the ticket key pattern. Without it, `mr-tribunal` asks for those details. It writes its run folder under `Notes root:`, or under `~/.mr-tribunal/` without that line.
 
 `prove-ui projects:` holds one folder per repo, named after the repo's main checkout directory, with that project's `adapter.md`, `features/` and `checks/`; every worktree of the repo resolves the same folder. Without it, `prove-ui` reads `.claude/prove-ui/` in the main checkout.
 
