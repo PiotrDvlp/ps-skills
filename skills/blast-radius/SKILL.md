@@ -1,6 +1,6 @@
 ---
 name: blast-radius
-description: Use when asked for the blast radius of a change, what a diff, commit or MR could break elsewhere, or whether a refactor is really behaviour-preserving, especially before merging changes to analytics/dataLayer payloads, GraphQL fields, shared types, stores or build config — "what is the blast radius of this change", "what could this break somewhere else".
+description: "Use when asked for the blast radius of a change, what a diff, commit or MR could break elsewhere, or whether a refactor is really behaviour-preserving, especially before merging changes to analytics/dataLayer payloads, GraphQL fields, shared types, stores or build config."
 ---
 
 # Blast radius
