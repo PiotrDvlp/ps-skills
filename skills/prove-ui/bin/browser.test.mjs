@@ -321,10 +321,10 @@ const runDirs = (r) => {
   return fs.existsSync(runs) ? fs.readdirSync(runs) : []
 }
 
-for (const [name, body] of [
-  ['a syntax error', 'export default async () => { const = 1 }\n'],
-  ['a missing import', "import './nope.mjs'\nexport default async () => {}\n"],
-  ['a top-level throw', "throw new Error('top boom')\nexport default async () => {}\n"]
+for (const [name, body, location] of [
+  ['a syntax error', 'export default async () => { const = 1 }\n', null],
+  ['a missing import', "import './nope.mjs'\nexport default async () => {}\n", null],
+  ['a top-level throw', "const x = 1\nif (x) throw new Error('top boom')\nexport default async () => {}\n", /could not be loaded: top boom \(at [^)]*\/check\.mjs:2:\d+\)$/m]
 ]) {
   test(`F014: a check with ${name} is BROWSER_SCRIPT_FAILED and leaves no run dir`, async () => {
     const r = repoWithScript(body)
@@ -333,6 +333,8 @@ for (const [name, body] of [
     assert.equal(out.status, 1, out.stderr)
     assert.match(out.stderr, /code: BROWSER_SCRIPT_FAILED/)
     assert.match(out.stderr, /^error: check\.mjs could not be loaded: \S/m)
+    if (location) assert.match(out.stderr, location)
+    else assert.doesNotMatch(out.stderr, /could not be loaded: .*\(at /)
     assert.deepEqual(runDirs(r), [])
     assert.deepEqual(jsonl(home, 'launches.jsonl'), [])
   })
@@ -345,7 +347,7 @@ test('F014: an executablePath that throws (unsupported platform) is BROWSER_RUNT
   assert.equal(out.status, 1, out.stderr)
   assert.match(out.stderr, /code: BROWSER_RUNTIME_MISSING/)
   assert.match(out.stderr, /Browser is not supported on current platform/)
-  assert.match(out.stderr, /help\[1\]: .*not verified in webkit/)
+  assert.match(out.stderr, /help\[1\]: .*update the Playwright runtime.*not verified in webkit/)
   assert.deepEqual(runDirs(r), [])
   assert.deepEqual(jsonl(home, 'launches.jsonl'), [])
 })
@@ -369,6 +371,31 @@ test('F015: a top-level await that never settles exits non-zero with BROWSER_SCR
   assert.equal(out.status, 1, `status ${out.status}, stderr: ${JSON.stringify(out.stderr)}`)
   assert.match(out.stderr, /code: BROWSER_SCRIPT_STALLED/)
   assert.deepEqual(runDirs(r), [])
+})
+
+test('F015: a slow Playwright runtime load is BROWSER_TIMEOUT that does not blame the check top-level code', async () => {
+  const r = repoWithScript('export default async () => {}\n')
+  const home = tempHome()
+  const index = path.join(fakeDir(home), 'index.mjs')
+  fs.writeFileSync(index, `await new Promise((resolve) => setTimeout(resolve, 8000))\n${fs.readFileSync(index, 'utf8')}`)
+  const out = await cli(['run', 'check.mjs', '--timeout', '1'], { cwd: r.root, home })
+  assert.equal(out.status, 1, out.stderr)
+  assert.match(out.stderr, /code: BROWSER_TIMEOUT/)
+  assert.match(out.stderr, /^error: the Playwright runtime did not load within 1 s/m)
+  assert.doesNotMatch(out.stderr, /top-level code|move the wait/)
+  assert.deepEqual(runDirs(r), [])
+})
+
+test('F015: a default() that awaits a promise nothing settles is BROWSER_TIMEOUT with normal teardown, not BROWSER_SCRIPT_STALLED', async () => {
+  const r = repoWithScript('export default () => new Promise(() => {})\n')
+  const home = tempHome()
+  const out = await cli(['run', 'check.mjs', '--timeout', '2'], { cwd: r.root, home })
+  assert.equal(out.status, 1, out.stderr)
+  assert.match(out.stderr, /code: BROWSER_TIMEOUT/)
+  assert.match(out.stderr, /^error: the script did not finish within 2 s/m)
+  assert.equal(jsonl(home, 'closes.jsonl').length, 1, 'teardown did not close the context')
+  const runs = path.join(r.root, '.distro', 'browser')
+  assert.deepEqual(runDirs(r).filter((d) => fs.existsSync(path.join(runs, d, 'tmp')) || fs.existsSync(path.join(runs, d, 'profile'))), [], 'teardown left tmp or profile')
 })
 
 test('F004: top-level temp files of a check stay in the run tmp and are removed, on success, BROWSER_INVALID and BROWSER_RUNTIME_MISSING', async () => {

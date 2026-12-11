@@ -200,9 +200,25 @@ const serve = ({ worktree, port, log, tmpdir }) => {
   return { stop, ready }
 }
 
-/** Imports the check (its top-level code runs here, so TMPDIR must already be the run's tmp) and the runtime; validates the export and the engine executable. */
-const loadCheck = async (scriptPath, runtime) => {
-  const mod = await import(pathToFileURL(scriptPath).href).catch((e) => fail('BROWSER_SCRIPT_FAILED', `${path.basename(scriptPath)} could not be loaded: ${e?.message ?? e}`))
+/** " (at file:line:col)" for the error's first stack frame in the check file, else its first frame outside node internals; '' when there is none. */
+const frameIn = (e, scriptPath) => {
+  const frames = String(e?.stack ?? '').split('\n').flatMap((line) => {
+    const m = /^\s+at (?:.*\()?(.+?):(\d+):(\d+)\)?$/.exec(line)
+    if (!m) return []
+    let file = m[1]
+    try {
+      if (file.startsWith('file:')) file = fileURLToPath(file)
+    } catch {}
+    return [{ file, at: `${file}:${m[2]}:${m[3]}` }]
+  })
+  const frame = frames.find((f) => samePath(f.file, scriptPath)) ?? frames.find((f) => !f.file.startsWith('node:'))
+  return frame ? ` (at ${frame.at})` : ''
+}
+
+/** Imports the check (its top-level code runs here, so TMPDIR must already be the run's tmp), calls onCheckLoaded, then imports the runtime; validates the export and the engine executable. */
+const loadCheck = async (scriptPath, runtime, onCheckLoaded) => {
+  const mod = await import(pathToFileURL(scriptPath).href).catch((e) => fail('BROWSER_SCRIPT_FAILED', `${path.basename(scriptPath)} could not be loaded: ${e?.message ?? e}${frameIn(e, scriptPath)}`))
+  onCheckLoaded()
   if (typeof mod.default !== 'function') fail('BROWSER_SCRIPT_INVALID', `${scriptPath} has no default-exported function`)
   const engine = browserOf(mod, scriptPath)
   const playwright = await import(pathToFileURL(runtime).href)
@@ -211,7 +227,7 @@ const loadCheck = async (scriptPath, runtime) => {
     try {
       executable = playwright[engine].executablePath()
     } catch (e) {
-      fail('BROWSER_RUNTIME_MISSING', `no ${engine} executable for this host: ${e?.message ?? e}`, [`${engine} does not run on this platform; report the fix as not verified in ${engine}`])
+      fail('BROWSER_RUNTIME_MISSING', `no ${engine} executable for this host: ${e?.message ?? e}`, [`${engine} does not run on this platform: update the Playwright runtime, or report the fix as not verified in ${engine}`])
     }
     if (!fs.existsSync(executable)) {
       fail('BROWSER_RUNTIME_MISSING', `no ${engine} executable at ${executable}`, [`node ~/.dev-browser/node_modules/playwright/cli.js install ${engine}`])
@@ -245,10 +261,14 @@ const runCmd = async (argv) => {
   process.env.TMPDIR = tmp
   runDir = run
   const deadline = Date.now() + timeout * 1000
-  let loaded = false
+  let phase = 'check'
+  const timedOut = () =>
+    phase === 'check'
+      ? new HarnessError('BROWSER_TIMEOUT', `${path.basename(scriptPath)} top-level code did not finish within ${timeout} s`, ['move the wait from the top level into default()'])
+      : new HarnessError('BROWSER_TIMEOUT', phase === 'runtime' ? `the Playwright runtime did not load within ${timeout} s` : `the script did not finish within ${timeout} s`)
   let timer
   const expired = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(loaded ? new HarnessError('BROWSER_TIMEOUT', `the script did not finish within ${timeout} s`) : new HarnessError('BROWSER_TIMEOUT', `${path.basename(scriptPath)} top-level code did not finish within ${timeout} s`, ['move the wait from the top level into default()'])), Math.max(0, deadline - Date.now()))
+    timer = setTimeout(() => reject(timedOut()), Math.max(0, deadline - Date.now()))
     timer.unref()
   })
   expired.catch(() => {})
@@ -259,7 +279,13 @@ const runCmd = async (argv) => {
     process.exit(130)
   }
   for (const signal of SIGNALS) process.on(signal, abandon)
-  const { mod, engine, playwright } = await Promise.race([loadCheck(scriptPath, runtime), expired])
+  const { mod, engine, playwright } = await Promise.race([
+    loadCheck(scriptPath, runtime, () => {
+      phase = 'runtime'
+      timer.ref()
+    }),
+    expired
+  ])
     .catch((e) => {
       fs.rmSync(run, { recursive: true, force: true })
       throw e
@@ -267,7 +293,7 @@ const runCmd = async (argv) => {
     .finally(() => {
       for (const signal of SIGNALS) process.off(signal, abandon)
     })
-  loaded = true
+  phase = 'run'
 
   const port = devServerPort(id.slug)
 
