@@ -59,21 +59,31 @@ gitignored `.claude/` dies with the worktree (2026-10-19), so checks go in `$PRO
    Call `createProof` inside `default()`, never at the top level: the harness knows the engine only after it imports the check, so a top-level call records no browser.
    `${CLAUDE_SKILL_DIR}` is the directory holding this file; resolve it yourself when the variable is not substituted (Codex does not substitute it). Write the resolved absolute path into the check file.
    `id` equals the file name. Every checkout of the repo shares `checks/`, so a check
-   proven on two branches at once (main and develop twins) gets one id per branch
-   (`<id>-develop`). Name the correct and the broken state before writing it.
+   proven on two branches (main and develop twins), at once or one after the other in the same
+   checkout, gets one id per branch (`<id>-develop`); `attest` refuses a baseline from another
+   branch with `BASELINE_BRANCH_CHANGED`. A rebase or amend keeps the branch name, so the
+   baseline stays valid; a rename (`git branch -m`) changes it, so it needs a baseline rerun.
+   Name the correct and the broken state before writing it.
    Preconditions (route, data, market, rendered app) are separate from observations.
    An `observe` needs different baseline and candidate values (`NOT_DISTINCT` otherwise); a
-   value that must hold in both phases is a `precondition`. Assert the state a precondition
+   value that must hold in both phases is a `precondition`. Observation names and expected
+   values never depend on page data (`attest` refuses them with `CRITERION_CHANGED` when they
+   differ between the phases); put a measured value in the observed value or a precondition. Assert the state a precondition
    names (market, shop, login) from the rendered app, not from the URL.
    Prefer computed style, geometry, ARIA state or text over pixels, except for visibility and paint order (see Gotchas).
    To match a GraphQL request, use `isGraphqlOperation(request, '<OperationName>')` from the
    same `lib/proof.mjs`, never a substring of the URL or body: a dev server's GET for a module
    named after the operation matches a substring too. A check about requests asserts the
    adapter's runtime flags it depends on (batching, persisted queries) as preconditions.
-3. Run the adapter's harness command with `PROVE_UI_PHASE=baseline`. The manifest under
+3. Check out the branch the fix will land on (`git switch -c <fix branch>`) before the baseline:
+   a baseline on `develop` and a candidate on a fix branch made after it are `BASELINE_BRANCH_CHANGED`.
+   Run the adapter's harness command with `PROVE_UI_PHASE=baseline`. The manifest under
    `.distro/browser/prove-ui/<id>/baseline.json` must say `OBSERVED`. A mismatch here
    means the check is wrong: fix the check, rerun the baseline, still before any edit.
-4. Edit the product code. Never edit the check file from here on.
+4. Edit the product code. Never edit the check file from here on, nor a local module it imports:
+   `attest` compares expected values, but not preconditions or how a value is measured.
+   Keep gitignored config the app reads (env files, feature flags) unchanged until `attest`: the
+   tree fingerprint does not see it, so a new value can come from the flag, not the code.
 5. Run the harness with `PROVE_UI_PHASE=candidate`.
 6. From the checkout root, run `node "${CLAUDE_SKILL_DIR}/bin/attest.mjs" "$PROJECT/checks/<id>.mjs"`.
    Paste its `verified in-browser` line into the completion summary. Never write that

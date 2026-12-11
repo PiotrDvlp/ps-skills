@@ -36,6 +36,20 @@ export const treeFingerprint = (root) => {
   }
 }
 
+/**
+ * The full ref HEAD points at (`refs/heads/main`), or null on a detached HEAD, including mid-rebase. The full ref,
+ * because `--short` gives `heads/main` once a tag `main` exists. `-q` exits 1 only for a detached HEAD; any other
+ * failure throws.
+ */
+export const currentBranch = (root) => {
+  try {
+    return git(['symbolic-ref', '-q', 'HEAD'], root).toString().trim()
+  } catch (error) {
+    if (error.status === 1) return null
+    throw new ProofError('BRANCH_UNREADABLE', `git symbolic-ref HEAD failed in ${root}: ${String(error.stderr ?? error.message).trim()}`)
+  }
+}
+
 const parseJson = (text) => {
   try {
     return JSON.parse(text)
@@ -104,7 +118,7 @@ export const createProof = ({ id, feature, route, interaction, baseUrl, file, sh
   const dir = manifestDir(outRoot, id)
   const target = path.join(dir, `${phase}.json`)
   fs.rmSync(target, { force: true })
-  const base = { schemaVersion: 1, id, phase, feature, route, interaction, baseUrl, codeRoot: root, browser, criterionSha256: sha256(fs.readFileSync(filePath)), tree: treeFingerprint(root) }
+  const base = { schemaVersion: 1, id, phase, feature, route, interaction, baseUrl, codeRoot: root, branch: currentBranch(root), browser, criterionSha256: sha256(fs.readFileSync(filePath)), tree: treeFingerprint(root) }
   const preconditions = []
   const observations = []
   const write = (outcome, extra = {}) => {

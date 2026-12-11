@@ -1,8 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
-import { createProof, graphqlOperations, isGraphqlOperation, manifestDir, treeFingerprint } from './proof.mjs'
+import { createProof, currentBranch, graphqlOperations, isGraphqlOperation, manifestDir, treeFingerprint } from './proof.mjs'
 import { makeRepo } from './test-repo.mjs'
 
 delete process.env.PROVE_UI_PHASE
@@ -272,4 +274,12 @@ test('F002: a PROVE_UI_BROWSER inherited from the shell, without the skill harne
     delete process.env.PROVE_UI_BROWSER
   }
   assert.equal(manifest().browser, null)
+})
+
+test('R7: currentBranch is null only on a detached HEAD; any other git failure throws BRANCH_UNREADABLE', () => {
+  const r = makeRepo()
+  execFileSync('git', ['switch', '-q', '--detach'], { cwd: r.root })
+  assert.equal(currentBranch(r.root), null)
+  const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'prove ui no-repo-')))
+  assert.throws(() => currentBranch(outside), (error) => error.code === 'BRANCH_UNREADABLE' && /not a git repository/.test(error.message))
 })
