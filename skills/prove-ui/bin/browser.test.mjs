@@ -241,6 +241,17 @@ export default async () => fs.writeFileSync(${JSON.stringify(seen)}, String(proc
   assert.equal(fs.readFileSync(seen, 'utf8'), 'webkit')
 })
 
+test('browser export: a check without the export sees PROVE_UI_BROWSER=chromium', async () => {
+  const r = makeRepo()
+  const seen = path.join(r.root, 'seen.txt')
+  fs.writeFileSync(path.join(r.root, 'check.mjs'), `import fs from 'node:fs'
+export default async () => fs.writeFileSync(${JSON.stringify(seen)}, String(process.env.PROVE_UI_BROWSER))
+`)
+  const out = await cli(['run', 'check.mjs'], { cwd: r.root, home: tempHome() })
+  assert.equal(out.status, 0, out.stderr)
+  assert.equal(fs.readFileSync(seen, 'utf8'), 'chromium')
+})
+
 test("browser export: 'safari' is BROWSER_INVALID before the dev server starts", async () => {
   const r = withDevScript(repoWithScript("export const browser = 'safari'\nexport default async () => {}\n"), 'touch served')
   const out = await cli(['run', 'check.mjs', '--serve'], { cwd: r.root, home: tempHome() })
@@ -306,6 +317,13 @@ test('browser start: a launch that resolves after the budget is closed by teardo
   assert.equal(out.status, 1)
   assert.match(out.stderr, /code: BROWSER_START_FAILED/)
   assert.deepEqual(jsonl(home, 'closes.jsonl'), [{ name: 'chromium' }])
+})
+
+test('browser start: an invalid PROVE_UI_START_TIMEOUT_MS falls back to the default', async () => {
+  const r = repoWithScript("export const browser = 'webkit'\nexport default async () => {}\n")
+  const home = tempHome(true, { webkit: { launchDelayMs: 300 } })
+  const out = await cli(['run', 'check.mjs'], { cwd: r.root, home, env: { PROVE_UI_START_TIMEOUT_MS: 'abc' } })
+  assert.equal(out.status, 0, out.stderr)
 })
 
 test('browser start: a launch that never settles still lets the CLI exit', async () => {

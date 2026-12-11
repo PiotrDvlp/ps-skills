@@ -2,7 +2,7 @@
 
 | Result | Meaning | Next |
 |---|---|---|
-| `BROWSER_CRASHED`, `BROWSER_TIMEOUT`, `BROWSER_SERVER_FAILED`, `BROWSER_PORT_BUSY`, `BROWSER_START_FAILED` | infrastructure | doctor, then rerun; never a behaviour result |
+| `BROWSER_CRASHED`, `BROWSER_TIMEOUT`, `BROWSER_SERVER_FAILED`, `BROWSER_PORT_BUSY` | infrastructure | doctor, then rerun; never a behaviour result |
 | `BROWSER_START_FAILED` | the browser did not start (infrastructure) | for `webkit` and `firefox`, rerun with the sandbox off; for `chromium`, rerun once, then doctor |
 | `BROWSER_INVALID` | the check's `browser` export is not `chromium`, `firefox` or `webkit` | fix the check's `browser` export (a literal), then rerun both phases |
 | `BROWSER_RUNTIME_MISSING` | the Playwright runtime or the check's browser engine is not installed | install the engine with the command in the help line, then rerun |
@@ -18,6 +18,6 @@
 | `PRECONDITION_UNMET` | wrong state, data or route | fix the setup, not the code |
 | `BEHAVIOR_MISMATCH` (candidate) | the change does not do what the check declares | fix the code |
 | `CRITERION_CHANGED` | check edited after the baseline | rerun both phases from the base code |
-| `BROWSER_MISMATCH` | baseline and candidate ran in different browsers (or one recorded none) | rerun both phases from the base code with the same check |
+| `BROWSER_MISMATCH` | baseline and candidate ran in different browsers (or one recorded none) | rerun both phases from the base code with the same check; a baseline recorded before the browser field existed reads as none: rerun the baseline through "Verify an existing fix" |
 | `TREE_UNCHANGED` | both phases ran on the same code | the edit did not reach the tree |
 | `CANDIDATE_STALE` | code changed after the candidate run | rerun the candidate, then `attest` |

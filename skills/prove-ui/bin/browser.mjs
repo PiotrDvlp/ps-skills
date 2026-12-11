@@ -97,8 +97,11 @@ const proxyFromEnv = () => {
 /** Engines a check may name with `export const browser`; a check without the export runs 'chromium'. */
 const BROWSERS = ['chromium', 'firefox', 'webkit']
 
-/** Startup cap in ms for launch + first page + readiness probe; env PROVE_UI_START_TIMEOUT_MS overrides it (tests). */
-const startTimeoutMs = () => Number(process.env.PROVE_UI_START_TIMEOUT_MS ?? 30000)
+/** Startup cap in ms for launch + first page + readiness probe; env PROVE_UI_START_TIMEOUT_MS overrides it (tests); a value that is not a positive finite number falls back to 30000. */
+const startTimeoutMs = () => {
+  const ms = Number(process.env.PROVE_UI_START_TIMEOUT_MS)
+  return Number.isFinite(ms) && ms > 0 ? ms : 30000
+}
 
 /** How long teardown waits for an owned launch that has not settled, and for each `context.close()`: min(10000, 2 * startTimeoutMs()) ms. */
 const graceMs = () => Math.min(10000, 2 * startTimeoutMs())
