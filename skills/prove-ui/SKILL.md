@@ -56,6 +56,7 @@ gitignored `.claude/` dies with the worktree (2026-10-19), so checks go in `$PRO
    }
    ```
 
+   Call `createProof` inside `default()`, never at the top level: the harness knows the engine only after it imports the check, so a top-level call records no browser.
    `${CLAUDE_SKILL_DIR}` is the directory holding this file; resolve it yourself when the variable is not substituted (Codex does not substitute it). Write the resolved absolute path into the check file.
    `id` equals the file name. Every checkout of the repo shares `checks/`, so a check
    proven on two branches at once (main and develop twins) gets one id per branch
