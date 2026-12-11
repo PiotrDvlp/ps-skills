@@ -17,12 +17,12 @@ const EXP = { baseline: 'rgba(0, 0, 0, 0)', candidate: { not: 'rgba(0, 0, 0, 0)'
 const VALUE = { baseline: 'rgba(0, 0, 0, 0)', candidate: 'rgb(16, 16, 16)' }
 
 const prove = async (r, phase, { ready = true, value = VALUE[phase], file = r.file, browser } = {}) => {
-  if (browser) process.env.PROVE_UI_BROWSER = browser
+  if (browser) Object.defineProperty(globalThis, Symbol.for('prove-ui.browser'), { value: browser, configurable: true })
   let p
   try {
     p = createProof({ id: r.id, feature: 'f', route: '/', interaction: 'focus link', baseUrl: 'http://127.0.0.1:4100', file, shot: r.shot, phase, cwd: r.root })
   } finally {
-    delete process.env.PROVE_UI_BROWSER
+    delete globalThis[Symbol.for('prove-ui.browser')]
   }
   try {
     await p.precondition('ready', ready)

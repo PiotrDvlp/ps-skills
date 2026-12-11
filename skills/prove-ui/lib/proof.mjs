@@ -70,11 +70,12 @@ const matches = (value, expected) => (isNot(expected) ? !isDeepStrictEqual(value
 /**
  * @remarks The code under proof is the repo of `cwd` (the harness pins it to the checkout root),
  * not the repo holding the check file, so a check can live in a per-project store outside the repo.
+ * The manifest's `browser` is the read-only global the skill harness defines (`bin/browser.mjs`), or null without it;
+ * `PROVE_UI_BROWSER` from the shell or a check never reaches it.
  */
 export const createProof = ({ id, feature, route, interaction, baseUrl, file, shot, phase = process.env.PROVE_UI_PHASE, evidenceRoot = process.env.PROVE_UI_EVIDENCE_ROOT, cwd = process.cwd() }) => {
   if (!PHASES.includes(phase)) throw new ProofError('PHASE_INVALID', `PROVE_UI_PHASE must be baseline or candidate, got ${JSON.stringify(phase)}`)
-  const browser = process.env.PROVE_UI_BROWSER || null
-  if (browser !== null && !['chromium', 'firefox', 'webkit'].includes(browser)) throw new ProofError('BROWSER_INVALID', `PROVE_UI_BROWSER must be chromium, firefox or webkit, got ${JSON.stringify(browser)}`)
+  const browser = globalThis[Symbol.for('prove-ui.browser')] ?? null
   const filePath = fileURLToPath(file)
   if (path.basename(filePath, '.mjs') !== id) throw new ProofError('ID_MISMATCH', `id ${id} must equal the check file name ${path.basename(filePath)}`)
   for (const [key, value] of Object.entries({ feature, route, interaction })) {
