@@ -75,7 +75,7 @@ gitignored `.claude/` dies with the worktree (2026-10-19), so checks go in `$PRO
 4. Edit the product code. Never edit the check file from here on.
 5. Run the harness with `PROVE_UI_PHASE=candidate`.
 6. From the checkout root, run `node "${CLAUDE_SKILL_DIR}/bin/attest.mjs" "$PROJECT/checks/<id>.mjs"`.
-   Paste its `verified in-browser:` line into the completion summary. Never write that
+   Paste its `verified in-browser` line into the completion summary. Never write that
    line by hand.
 
 The harness and `attest` treat the repo of the working directory as the code under proof

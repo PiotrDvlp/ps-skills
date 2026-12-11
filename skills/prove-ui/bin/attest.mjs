@@ -8,6 +8,7 @@ import { manifestDir, repoRoot, sha256, treeFingerprint } from '../lib/proof.mjs
 
 const FAILED_OUTCOMES = ['PRECONDITION_UNMET', 'BEHAVIOR_MISMATCH']
 const EMPTY = sha256('')
+const BROWSERS = [null, 'chromium', 'firefox', 'webkit']
 
 const isAncestor = (root, ancestor, descendant) =>
   spawnSync('git', ['merge-base', '--is-ancestor', ancestor, descendant], { cwd: root, stdio: 'ignore' }).status === 0
@@ -17,6 +18,7 @@ const isString = (value) => typeof value === 'string'
 const isValid = (manifest, phase) =>
   manifest !== null && typeof manifest === 'object' && manifest.phase === phase &&
   [manifest.outcome, manifest.criterionSha256, manifest.route, manifest.interaction].every(isString) &&
+  BROWSERS.includes(manifest.browser ?? null) &&
   manifest.tree !== null && typeof manifest.tree === 'object' && ['head', 'diff', 'untracked'].every((key) => isString(manifest.tree[key]))
 
 const readManifest = (dir, phase) => {
@@ -52,6 +54,8 @@ export const attest = (checkPath, cwd = process.cwd()) => {
   }
   const current = sha256(fs.readFileSync(check))
   if (baseline.criterionSha256 !== current || candidate.criterionSha256 !== current) return { code: 'CRITERION_CHANGED' }
+  const browser = baseline.browser ?? null
+  if (browser !== (candidate.browser ?? null)) return { code: 'BROWSER_MISMATCH', detail: `${browser ?? 'none'} vs ${candidate.browser ?? 'none'}` }
   if (isString(baseline.codeRoot) && baseline.codeRoot !== root) {
     if (baseline.tree.diff !== EMPTY || baseline.tree.untracked !== EMPTY) return { code: 'BASELINE_DIRTY' }
     if (!isAncestor(root, baseline.tree.head, candidate.tree.head)) return { code: 'BASELINE_NOT_ANCESTOR' }
@@ -64,7 +68,7 @@ export const attest = (checkPath, cwd = process.cwd()) => {
   const rel = (p) => path.relative(root, p)
   return {
     code: 'OK',
-    line: `verified in-browser: ${candidate.route} — ${candidate.interaction} (baseline: ${rel(path.join(dir, 'baseline.json'))}; screenshot: ${rel(candidate.screenshot)})`
+    line: `verified in-browser${browser ? ` (${browser})` : ''}: ${candidate.route} — ${candidate.interaction} (baseline: ${rel(path.join(dir, 'baseline.json'))}; screenshot: ${rel(candidate.screenshot)})`
   }
 }
 

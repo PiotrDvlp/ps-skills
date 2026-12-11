@@ -6,6 +6,7 @@ import { createProof, graphqlOperations, isGraphqlOperation, manifestDir, treeFi
 import { makeRepo } from './test-repo.mjs'
 
 delete process.env.PROVE_UI_PHASE
+delete process.env.PROVE_UI_BROWSER
 delete process.env.PROVE_UI_EVIDENCE_ROOT
 
 const EXP = { baseline: 'rgba(0, 0, 0, 0)', candidate: { not: 'rgba(0, 0, 0, 0)' } }
@@ -232,4 +233,27 @@ test('graphqlOperations returns nothing for a body that is not JSON, and isGraph
   const post = request('POST', 'https://shop.test/api/graphql/', JSON.stringify({ operationName: 'MenuItemList' }))
   assert.equal(isGraphqlOperation(post, 'MenuItem'), false)
   assert.equal(isGraphqlOperation(post, 'MenuItemList'), true)
+})
+
+test('browser: the manifest records PROVE_UI_BROWSER', async () => {
+  const { opts, manifest } = setup()
+  process.env.PROVE_UI_BROWSER = 'webkit'
+  try {
+    const p = createProof(opts)
+    await p.precondition('ready', true)
+    await p.observe('outline-color', 'rgba(0, 0, 0, 0)', EXP)
+    await p.finish()
+  } finally {
+    delete process.env.PROVE_UI_BROWSER
+  }
+  assert.equal(manifest().browser, 'webkit')
+})
+
+test('browser: the manifest records null without PROVE_UI_BROWSER', async () => {
+  const { opts, manifest } = setup()
+  const p = createProof(opts)
+  await p.precondition('ready', true)
+  await p.observe('outline-color', 'rgba(0, 0, 0, 0)', EXP)
+  await p.finish()
+  assert.equal(manifest().browser, null)
 })

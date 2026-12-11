@@ -101,7 +101,7 @@ export const createProof = ({ id, feature, route, interaction, baseUrl, file, sh
   const dir = manifestDir(outRoot, id)
   const target = path.join(dir, `${phase}.json`)
   fs.rmSync(target, { force: true })
-  const base = { schemaVersion: 1, id, phase, feature, route, interaction, baseUrl, codeRoot: root, criterionSha256: sha256(fs.readFileSync(filePath)), tree: treeFingerprint(root) }
+  const base = { schemaVersion: 1, id, phase, feature, route, interaction, baseUrl, codeRoot: root, browser: process.env.PROVE_UI_BROWSER || null, criterionSha256: sha256(fs.readFileSync(filePath)), tree: treeFingerprint(root) }
   const preconditions = []
   const observations = []
   const write = (outcome, extra = {}) => {

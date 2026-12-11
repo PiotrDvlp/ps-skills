@@ -9,14 +9,21 @@ import { makeRepo } from '../lib/test-repo.mjs'
 import { attest } from './attest.mjs'
 
 delete process.env.PROVE_UI_PHASE
+delete process.env.PROVE_UI_BROWSER
 delete process.env.PROVE_UI_EVIDENCE_ROOT
 
 const CLI = fileURLToPath(new URL('./attest.mjs', import.meta.url))
 const EXP = { baseline: 'rgba(0, 0, 0, 0)', candidate: { not: 'rgba(0, 0, 0, 0)' } }
 const VALUE = { baseline: 'rgba(0, 0, 0, 0)', candidate: 'rgb(16, 16, 16)' }
 
-const prove = async (r, phase, { ready = true, value = VALUE[phase], file = r.file } = {}) => {
-  const p = createProof({ id: r.id, feature: 'f', route: '/', interaction: 'focus link', baseUrl: 'http://127.0.0.1:4100', file, shot: r.shot, phase, cwd: r.root })
+const prove = async (r, phase, { ready = true, value = VALUE[phase], file = r.file, browser } = {}) => {
+  if (browser) process.env.PROVE_UI_BROWSER = browser
+  let p
+  try {
+    p = createProof({ id: r.id, feature: 'f', route: '/', interaction: 'focus link', baseUrl: 'http://127.0.0.1:4100', file, shot: r.shot, phase, cwd: r.root })
+  } finally {
+    delete process.env.PROVE_UI_BROWSER
+  }
   try {
     await p.precondition('ready', ready)
     await p.observe('outline-color', value, EXP)
@@ -212,4 +219,65 @@ test('CLI exit codes: 1 with the code first, 0 with the line, 2 without an argum
   assert.match(ok.stdout, /^verified in-browser: \/ — focus link/)
   const usage = spawnSync(process.execPath, [CLI], { cwd: r.root, encoding: 'utf8' })
   assert.equal(usage.status, 2)
+})
+
+const provenIn = async (baselineBrowser, candidateBrowser) => {
+  const r = makeRepo()
+  await prove(r, 'baseline', { browser: baselineBrowser })
+  r.edit()
+  await prove(r, 'candidate', { browser: candidateBrowser })
+  return r
+}
+
+const rewriteManifests = (r, change) => {
+  for (const phase of ['baseline', 'candidate']) {
+    const file = path.join(manifestDir(r.root, r.id), `${phase}.json`)
+    const manifest = JSON.parse(fs.readFileSync(file, 'utf8'))
+    change(manifest)
+    fs.writeFileSync(file, JSON.stringify(manifest))
+  }
+}
+
+test('browser: a webkit pair prints verified in-browser (webkit)', async () => {
+  const r = await provenIn('webkit', 'webkit')
+  const result = attest(r.checkPath, r.root)
+  assert.equal(result.code, 'OK')
+  assert.ok(result.line.startsWith('verified in-browser (webkit): / — focus link'), result.line)
+})
+
+test('browser: a pair with no recorded browser prints the unchanged line', async () => {
+  const r = await provenIn(undefined, undefined)
+  const result = attest(r.checkPath, r.root)
+  assert.equal(result.code, 'OK')
+  assert.ok(result.line.startsWith('verified in-browser: / — focus link'), result.line)
+})
+
+test('browser: a manifest without the browser key reads as not recorded', async () => {
+  const r = await proven()
+  rewriteManifests(r, (manifest) => delete manifest.browser)
+  const result = attest(r.checkPath, r.root)
+  assert.equal(result.code, 'OK')
+  assert.ok(result.line.startsWith('verified in-browser: / — focus link'), result.line)
+})
+
+test('browser: a webkit baseline with a firefox candidate is BROWSER_MISMATCH', async () => {
+  const r = await provenIn('webkit', 'firefox')
+  assert.deepEqual(attest(r.checkPath, r.root), { code: 'BROWSER_MISMATCH', detail: 'webkit vs firefox' })
+})
+
+test('browser: a null baseline with a webkit candidate is BROWSER_MISMATCH', async () => {
+  const r = await provenIn(undefined, 'webkit')
+  assert.deepEqual(attest(r.checkPath, r.root), { code: 'BROWSER_MISMATCH', detail: 'none vs webkit' })
+})
+
+test('browser: an unsupported browser label is MANIFEST_INVALID', async () => {
+  const r = await proven()
+  rewriteManifests(r, (manifest) => { manifest.browser = 'safari' })
+  assert.equal(attest(r.checkPath, r.root).code, 'MANIFEST_INVALID')
+})
+
+test('browser: an edited check reports CRITERION_CHANGED before BROWSER_MISMATCH', async () => {
+  const r = await provenIn('webkit', 'firefox')
+  fs.appendFileSync(r.checkPath, '\n')
+  assert.equal(attest(r.checkPath, r.root).code, 'CRITERION_CHANGED')
 })
