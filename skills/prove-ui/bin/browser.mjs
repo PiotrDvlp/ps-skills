@@ -134,7 +134,7 @@ const startBrowser = async ({ playwright, name, profile, proxy, deadline, own })
   const hint = name === 'chromium' ? 'rerun once; run the doctor preflight if it repeats' : 'WebKit and Firefox do not start inside the Claude Code sandbox; rerun this command with the sandbox off'
   const failed = (why) => new HarnessError('BROWSER_START_FAILED', `${name} did not start: ${why}`, [hint])
   const deadlineLimited = left <= cap
-  const timedOut = () => new HarnessError('BROWSER_TIMEOUT', `${name} did not start within the run timeout`)
+  const timedOut = () => new HarnessError('BROWSER_TIMEOUT', `${name} did not start within the run timeout`, name === 'chromium' ? [] : [hint])
   const launch = new Promise((resolve) => resolve(playwright[name].launchPersistentContext(profile, { headless: true, ...(name === 'chromium' ? { args: ['--single-process'] } : {}), timeout: budget + graceMs(), ...(proxy ? { proxy } : {}) })))
   own(launch)
   const started = (async () => {
@@ -217,9 +217,11 @@ const runCmd = async (argv) => {
   if (typeof mod.default !== 'function') fail('BROWSER_SCRIPT_INVALID', `${scriptPath} has no default-exported function`)
   const engine = browserOf(mod, scriptPath)
   const playwright = await import(pathToFileURL(runtime).href)
-  const executable = playwright[engine].executablePath()
-  if (!fs.existsSync(executable)) {
-    fail('BROWSER_RUNTIME_MISSING', `no ${engine} executable at ${executable}`, [`node ~/.dev-browser/node_modules/playwright/cli.js install ${engine}`])
+  if (engine !== 'chromium') {
+    const executable = playwright[engine].executablePath()
+    if (!fs.existsSync(executable)) {
+      fail('BROWSER_RUNTIME_MISSING', `no ${engine} executable at ${executable}`, [`node ~/.dev-browser/node_modules/playwright/cli.js install ${engine}`])
+    }
   }
 
   const port = devServerPort(id.slug)
@@ -241,6 +243,7 @@ const runCmd = async (argv) => {
   const teardown = async () => {
     settled = true
     const c = context ?? (launch ? await within(launch, graceMs()) : undefined)
+    if (!c && launch) launch.then((late) => late.close()).catch(() => {})
     context = null
     if (c) await within(c.close(), graceMs())
     const s = server

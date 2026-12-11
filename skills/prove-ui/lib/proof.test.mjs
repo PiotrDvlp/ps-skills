@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
-import { createProof, graphqlOperations, isGraphqlOperation, manifestDir, treeFingerprint } from './proof.mjs'
+import { createProof, ProofError, graphqlOperations, isGraphqlOperation, manifestDir, treeFingerprint } from './proof.mjs'
 import { makeRepo } from './test-repo.mjs'
 
 delete process.env.PROVE_UI_PHASE
@@ -256,4 +256,15 @@ test('browser: the manifest records null without PROVE_UI_BROWSER', async () => 
   await p.observe('outline-color', 'rgba(0, 0, 0, 0)', EXP)
   await p.finish()
   assert.equal(manifest().browser, null)
+})
+
+test('browser: an unsupported PROVE_UI_BROWSER throws BROWSER_INVALID', () => {
+  const { opts, manifest } = setup()
+  process.env.PROVE_UI_BROWSER = 'safari'
+  try {
+    assert.throws(() => createProof(opts), (e) => e instanceof ProofError && e.code === 'BROWSER_INVALID')
+  } finally {
+    delete process.env.PROVE_UI_BROWSER
+  }
+  assert.equal(manifest(), null)
 })

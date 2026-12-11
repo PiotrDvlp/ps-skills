@@ -288,6 +288,15 @@ test('browser start: a missing webkit executable is BROWSER_RUNTIME_MISSING', as
   assert.deepEqual(jsonl(home, 'launches.jsonl'), [])
 })
 
+test('browser start: a missing chromium executablePath does not block a chromium check', async () => {
+  const r = repoWithScript('export default async () => {}\n')
+  const home = tempHome(true, { chromium: { executable: path.join(os.tmpdir(), 'no-such-chromium', 'chrome') } })
+  const out = await cli(['run', 'check.mjs'], { cwd: r.root, home })
+  assert.equal(out.status, 0, out.stderr)
+  assert.equal(jsonl(home, 'launches.jsonl').length, 1)
+  assert.equal(jsonl(home, 'launches.jsonl')[0].name, 'chromium')
+})
+
 test('browser start: a launch that rejects is BROWSER_START_FAILED with the sandbox hint', async () => {
   const r = repoWithScript("export const browser = 'webkit'\nexport default async () => {}\n")
   const out = await cli(['run', 'check.mjs'], { cwd: r.root, home: tempHome(true, { webkit: { launch: 'reject' } }) })
@@ -389,7 +398,15 @@ test("browser start: a deadline-limited launch that times out on Playwright's ow
   const out = await cli(['run', 'check.mjs', '--timeout', '1'], { cwd: r.root, home: tempHome(true, { webkit: { launch: 'hang', timeoutMs: 300 } }), env: { PROVE_UI_START_TIMEOUT_MS: '2000' } })
   assert.equal(out.status, 1)
   assert.match(out.stderr, /code: BROWSER_TIMEOUT/)
-  assert.doesNotMatch(out.stderr, /sandbox off/)
+  assert.match(out.stderr, /help\[\d+\]: .*rerun this command with the sandbox off/)
+})
+
+test('browser start: a webkit start that hits the run deadline keeps the sandbox hint', async () => {
+  const r = repoWithScript("export const browser = 'webkit'\nexport default async () => {}\n")
+  const out = await cli(['run', 'check.mjs', '--timeout', '1'], { cwd: r.root, home: tempHome(true, { webkit: { launch: 'hang' } }), env: { PROVE_UI_START_TIMEOUT_MS: '2000' } })
+  assert.equal(out.status, 1)
+  assert.match(out.stderr, /code: BROWSER_TIMEOUT/)
+  assert.match(out.stderr, /help\[\d+\]: .*rerun this command with the sandbox off/)
 })
 
 const ENGINES_SKIP = process.env.PROVE_UI_TEST_ENGINES !== '1' ? 'set PROVE_UI_TEST_ENGINES=1 (sandbox off) to run real WebKit and Firefox' : !fs.existsSync(REAL_RUNTIME) && `no Playwright runtime at ${REAL_RUNTIME}`

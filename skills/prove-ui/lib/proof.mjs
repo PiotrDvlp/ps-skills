@@ -73,6 +73,8 @@ const matches = (value, expected) => (isNot(expected) ? !isDeepStrictEqual(value
  */
 export const createProof = ({ id, feature, route, interaction, baseUrl, file, shot, phase = process.env.PROVE_UI_PHASE, evidenceRoot = process.env.PROVE_UI_EVIDENCE_ROOT, cwd = process.cwd() }) => {
   if (!PHASES.includes(phase)) throw new ProofError('PHASE_INVALID', `PROVE_UI_PHASE must be baseline or candidate, got ${JSON.stringify(phase)}`)
+  const browser = process.env.PROVE_UI_BROWSER || null
+  if (browser !== null && !['chromium', 'firefox', 'webkit'].includes(browser)) throw new ProofError('BROWSER_INVALID', `PROVE_UI_BROWSER must be chromium, firefox or webkit, got ${JSON.stringify(browser)}`)
   const filePath = fileURLToPath(file)
   if (path.basename(filePath, '.mjs') !== id) throw new ProofError('ID_MISMATCH', `id ${id} must equal the check file name ${path.basename(filePath)}`)
   for (const [key, value] of Object.entries({ feature, route, interaction })) {
@@ -101,7 +103,7 @@ export const createProof = ({ id, feature, route, interaction, baseUrl, file, sh
   const dir = manifestDir(outRoot, id)
   const target = path.join(dir, `${phase}.json`)
   fs.rmSync(target, { force: true })
-  const base = { schemaVersion: 1, id, phase, feature, route, interaction, baseUrl, codeRoot: root, browser: process.env.PROVE_UI_BROWSER || null, criterionSha256: sha256(fs.readFileSync(filePath)), tree: treeFingerprint(root) }
+  const base = { schemaVersion: 1, id, phase, feature, route, interaction, baseUrl, codeRoot: root, browser, criterionSha256: sha256(fs.readFileSync(filePath)), tree: treeFingerprint(root) }
   const preconditions = []
   const observations = []
   const write = (outcome, extra = {}) => {
