@@ -62,7 +62,8 @@ gitignored `.claude/` dies with the worktree (2026-10-19), so checks go in `$PRO
    proven on two branches (main and develop twins), at once or one after the other in the same
    checkout, gets one id per branch (`<id>-develop`); `attest` refuses a baseline from another
    branch with `BASELINE_BRANCH_CHANGED`. A rebase or amend keeps the branch name, so the
-   baseline stays valid. Name the correct and the broken state before writing it.
+   baseline stays valid; a rename (`git branch -m`) changes it, so it needs a baseline rerun.
+   Name the correct and the broken state before writing it.
    Preconditions (route, data, market, rendered app) are separate from observations.
    An `observe` needs different baseline and candidate values (`NOT_DISTINCT` otherwise); a
    value that must hold in both phases is a `precondition`. Assert the state a precondition
@@ -72,7 +73,9 @@ gitignored `.claude/` dies with the worktree (2026-10-19), so checks go in `$PRO
    same `lib/proof.mjs`, never a substring of the URL or body: a dev server's GET for a module
    named after the operation matches a substring too. A check about requests asserts the
    adapter's runtime flags it depends on (batching, persisted queries) as preconditions.
-3. Run the adapter's harness command with `PROVE_UI_PHASE=baseline`. The manifest under
+3. Check out the branch the fix will land on (`git switch -c <fix branch>`) before the baseline:
+   a baseline on `develop` and a candidate on a fix branch made after it are `BASELINE_BRANCH_CHANGED`.
+   Run the adapter's harness command with `PROVE_UI_PHASE=baseline`. The manifest under
    `.distro/browser/prove-ui/<id>/baseline.json` must say `OBSERVED`. A mismatch here
    means the check is wrong: fix the check, rerun the baseline, still before any edit.
 4. Edit the product code. Never edit the check file from here on.

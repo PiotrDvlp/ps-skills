@@ -36,12 +36,17 @@ export const treeFingerprint = (root) => {
   }
 }
 
-/** The branch HEAD points at (`main`), or null on a detached HEAD, including mid-rebase. */
+/**
+ * The full ref HEAD points at (`refs/heads/main`), or null on a detached HEAD, including mid-rebase. The full ref,
+ * because `--short` gives `heads/main` once a tag `main` exists. `-q` exits 1 only for a detached HEAD; any other
+ * failure throws.
+ */
 export const currentBranch = (root) => {
   try {
-    return git(['symbolic-ref', '-q', '--short', 'HEAD'], root).toString().trim()
-  } catch {
-    return null
+    return git(['symbolic-ref', '-q', 'HEAD'], root).toString().trim()
+  } catch (error) {
+    if (error.status === 1) return null
+    throw new ProofError('BRANCH_UNREADABLE', `git symbolic-ref HEAD failed in ${root}: ${String(error.stderr ?? error.message).trim()}`)
   }
 }
 

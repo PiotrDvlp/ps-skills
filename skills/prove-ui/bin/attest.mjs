@@ -15,6 +15,21 @@ const isAncestor = (root, ancestor, descendant) =>
 
 const isString = (value) => typeof value === 'string'
 
+const FULL = 'refs/'
+const shortBranch = (branch) => (branch === null ? 'detached' : branch.replace(/^refs\/heads\//, ''))
+
+/**
+ * Manifests record the full ref (`refs/heads/release`); older ones recorded `symbolic-ref --short`, which is
+ * `release`, or `heads/release` while a tag `release` exists. A full and a short name match when the short one
+ * expands to the full one.
+ */
+const sameBranch = (a, b) => {
+  if (a === b) return true
+  if (a === null || b === null || a.startsWith(FULL) === b.startsWith(FULL)) return false
+  const [full, short] = a.startsWith(FULL) ? [a, b] : [b, a]
+  return full === `${FULL}heads/${short}` || full === `${FULL}${short}`
+}
+
 const isValid = (manifest, phase) =>
   manifest !== null && typeof manifest === 'object' && manifest.phase === phase &&
   [manifest.outcome, manifest.criterionSha256, manifest.route, manifest.interaction].every(isString) &&
@@ -79,9 +94,12 @@ export const attest = (checkPath, cwd = process.cwd()) => {
     if (!isAncestor(root, baseline.tree.head, candidate.tree.head)) return { code: 'BASELINE_NOT_ANCESTOR' }
   } else if ('branch' in baseline && 'branch' in candidate) {
     // Same checkout: the branch name survives a rebase or amend, a switch to a twin branch changes it. A manifest
-    // without the key predates the field and keeps the old same-root rule. Two detached HEADs have no name to compare.
-    if (baseline.branch !== candidate.branch) return { code: 'BASELINE_BRANCH_CHANGED', detail: `${baseline.branch ?? 'detached'} vs ${candidate.branch ?? 'detached'}` }
-    if (baseline.branch === null && !isAncestor(root, baseline.tree.head, candidate.tree.head)) return { code: 'BASELINE_NOT_ANCESTOR' }
+    // without the key predates the field and keeps the old same-root rule. Two detached HEADs have no name to compare,
+    // and a twin's commit can be an ancestor of the other, so they need the same commit.
+    if (!sameBranch(baseline.branch, candidate.branch)) return { code: 'BASELINE_BRANCH_CHANGED', detail: `${shortBranch(baseline.branch)} vs ${shortBranch(candidate.branch)}` }
+    if (baseline.branch === null && baseline.tree.head !== candidate.tree.head) {
+      return { code: 'BASELINE_NOT_ANCESTOR', detail: `detached HEAD moved: ${baseline.tree.head.slice(0, 12)} vs ${candidate.tree.head.slice(0, 12)}` }
+    }
   }
   const unverified = unverifiedBrowser(fs.readFileSync(check, 'utf8'), [baseline, candidate])
   if (unverified) return unverified
