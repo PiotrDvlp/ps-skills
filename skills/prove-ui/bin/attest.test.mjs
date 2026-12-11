@@ -281,3 +281,37 @@ test('browser: an edited check reports CRITERION_CHANGED before BROWSER_MISMATCH
   fs.appendFileSync(r.checkPath, '\n')
   assert.equal(attest(r.checkPath, r.root).code, 'CRITERION_CHANGED')
 })
+
+const provenDeclaring = async (exportLine, recorded) => {
+  const r = makeRepo()
+  fs.writeFileSync(r.checkPath, `${exportLine}\nexport default async () => {}\n`)
+  await prove(r, 'baseline', { browser: recorded })
+  r.edit()
+  await prove(r, 'candidate', { browser: recorded })
+  return r
+}
+
+test('F001: a webkit check whose manifests record no browser is BROWSER_UNVERIFIED', async () => {
+  const r = await provenDeclaring("export const browser = 'webkit'")
+  assert.deepEqual(attest(r.checkPath, r.root), { code: 'BROWSER_UNVERIFIED', detail: 'declared webkit, recorded none' })
+})
+
+test('F001: a firefox check recorded in chromium is BROWSER_UNVERIFIED', async () => {
+  const r = await provenDeclaring('export const browser = "firefox"', 'chromium')
+  assert.deepEqual(attest(r.checkPath, r.root), { code: 'BROWSER_UNVERIFIED', detail: 'declared firefox, recorded chromium' })
+})
+
+test('F001: a computed browser export with no recorded browser is BROWSER_UNVERIFIED', async () => {
+  const r = await provenDeclaring("export const browser = ['webkit'][0]")
+  assert.deepEqual(attest(r.checkPath, r.root), { code: 'BROWSER_UNVERIFIED', detail: 'declared a non-literal export, recorded none' })
+})
+
+test('F001: a webkit check recorded in webkit attests OK', async () => {
+  const r = await provenDeclaring("export const browser = 'webkit'", 'webkit')
+  assert.equal(attest(r.checkPath, r.root).code, 'OK')
+})
+
+test('F001: a chromium export with no recorded browser still attests OK', async () => {
+  const r = await provenDeclaring("export const browser = 'chromium'")
+  assert.equal(attest(r.checkPath, r.root).code, 'OK')
+})

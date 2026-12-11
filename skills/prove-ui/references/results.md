@@ -7,6 +7,7 @@
 | `BROWSER_INVALID` | the check's `browser` export is not `chromium`, `firefox` or `webkit`, or PROVE_UI_BROWSER holds another value | fix the check's `browser` export (a literal), then rerun both phases |
 | `BROWSER_RUNTIME_MISSING` | the Playwright runtime or the check's browser engine is not installed | install the engine with the command in the help line, then rerun |
 | `BROWSER_SCRIPT_FAILED` | the check threw | read the phase manifest's `outcome`; no manifest means the check script itself errored (selector, timeout, syntax) |
+| `BROWSER_UNVERIFIED` | the check declares `webkit` or `firefox` (or a `browser` export that is not a literal), but a manifest does not record that engine: a repo's own harness ran it, most likely in Chromium | rerun both phases through the skill's harness (`bin/browser.mjs run`) with the sandbox off, the baseline from base code ("Verify an existing fix"); if the repo cannot run on that harness, stop and report the fix as not verified in that engine |
 | `DISTRO_NOT_IGNORED` | `.distro/` is not gitignored in this repo | ignore it first; manifests would otherwise change the tree fingerprint |
 | `BASELINE_MISSING`, `CANDIDATE_MISSING` | a phase never wrote a manifest | run that phase |
 | `MANIFEST_INVALID` | a manifest is unreadable or incomplete | rerun that phase; never edit manifests |

@@ -32,6 +32,20 @@ const readManifest = (dir, phase) => {
   }
 }
 
+/**
+ * Refuses a pair when the check declares an engine other than chromium that a manifest does not record (a repo's own
+ * harness ignores the export). Reads the export from the source, never by importing it; criterionSha256 pins those bytes.
+ */
+const unverifiedBrowser = (source, manifests) => {
+  const literal = source.match(/^\s*export\s+(?:const|let|var)\s+browser\s*=\s*(['"`])(\w+)\1\s*;?\s*(?:\/\/.*)?$/m)
+  const declared = literal ? literal[2] : /^\s*export\s+(?:(?:const|let|var|function)\s+browser\b|\{[^}]*\bbrowser\b)/m.test(source) ? undefined : null
+  if (declared === null || declared === 'chromium') return null
+  const recorded = manifests.map((m) => m.browser ?? null)
+  if (declared !== undefined ? recorded.every((b) => b === declared) : recorded.every((b) => b !== null)) return null
+  const shown = [...new Set(recorded.map((b) => b ?? 'none'))].join(' vs ')
+  return { code: 'BROWSER_UNVERIFIED', detail: `declared ${declared ?? 'a non-literal export'}, recorded ${shown}` }
+}
+
 export const attest = (checkPath, cwd = process.cwd()) => {
   const check = path.resolve(cwd, checkPath)
   if (!fs.existsSync(check) || !fs.statSync(check).isFile()) return { code: 'CHECK_MISSING' }
@@ -60,6 +74,8 @@ export const attest = (checkPath, cwd = process.cwd()) => {
     if (baseline.tree.diff !== EMPTY || baseline.tree.untracked !== EMPTY) return { code: 'BASELINE_DIRTY' }
     if (!isAncestor(root, baseline.tree.head, candidate.tree.head)) return { code: 'BASELINE_NOT_ANCESTOR' }
   }
+  const unverified = unverifiedBrowser(fs.readFileSync(check, 'utf8'), [baseline, candidate])
+  if (unverified) return unverified
   if (isDeepStrictEqual(baseline.tree, candidate.tree)) return { code: 'TREE_UNCHANGED' }
   if (!isDeepStrictEqual(candidate.tree, treeFingerprint(root))) return { code: 'CANDIDATE_STALE' }
   for (const manifest of [baseline, candidate]) {
