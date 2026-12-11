@@ -14,6 +14,7 @@ readiness signal and the teardown the harness owns.
 Conditions the harness itself needs (branch, ports, env files, other servers).
 `.distro/` must be gitignored (or in `.git/info/exclude`); `createProof` refuses with
 `DISTRO_NOT_IGNORED` otherwise.
+Checks with `export const browser = 'webkit'` or `'firefox'` need the harness run with the sandbox off.
 
 ## Base checkout
 

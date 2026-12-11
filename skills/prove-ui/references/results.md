@@ -2,7 +2,10 @@
 
 | Result | Meaning | Next |
 |---|---|---|
-| `BROWSER_CRASHED`, `BROWSER_TIMEOUT`, `BROWSER_SERVER_FAILED`, `BROWSER_PORT_BUSY` | infrastructure | doctor, then rerun; never a behaviour result |
+| `BROWSER_CRASHED`, `BROWSER_TIMEOUT`, `BROWSER_SERVER_FAILED`, `BROWSER_PORT_BUSY`, `BROWSER_START_FAILED` | infrastructure | doctor, then rerun; never a behaviour result |
+| `BROWSER_START_FAILED` | the browser did not start (infrastructure) | for `webkit` and `firefox`, rerun with the sandbox off; for `chromium`, rerun once, then doctor |
+| `BROWSER_INVALID` | the check's `browser` export is not `chromium`, `firefox` or `webkit` | fix the check's `browser` export (a literal), then rerun both phases |
+| `BROWSER_RUNTIME_MISSING` | the Playwright runtime or the check's browser engine is not installed | install the engine with the command in the help line, then rerun |
 | `BROWSER_SCRIPT_FAILED` | the check threw | read the phase manifest's `outcome`; no manifest means the check script itself errored (selector, timeout, syntax) |
 | `DISTRO_NOT_IGNORED` | `.distro/` is not gitignored in this repo | ignore it first; manifests would otherwise change the tree fingerprint |
 | `BASELINE_MISSING`, `CANDIDATE_MISSING` | a phase never wrote a manifest | run that phase |

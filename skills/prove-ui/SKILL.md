@@ -128,6 +128,17 @@ manual `/dev-browser` check and write
 `browser-checked (no baseline: <reason>): <route> — <interaction> (screenshot: <path>)`.
 Never call that `verified in-browser`.
 
+## Other browsers
+
+When the ticket's bug is specific to Safari or Firefox, add `export const browser = 'webkit'`
+(or `'firefox'`) to the check as a literal, never computed.
+WebKit is Safari's engine, not the Safari app; the evidence says `webkit`.
+Run the skill's harness with the sandbox off for `webkit` and `firefox`; inside it they fail with
+`BROWSER_START_FAILED`. When the adapter names a repo's own harness, it ignores the export: stop
+and report instead of running it.
+To explore a browser-specific bug in the real browser, use a Safari or Firefox MCP server if one
+is configured; its results are `browser-checked`, never `verified in-browser`.
+
 ## Rules
 
 - Do not report a skipped entry point as verified through a different path.
