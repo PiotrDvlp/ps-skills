@@ -391,7 +391,7 @@ test('F011: a helper that changes the expected values between the phases is CRIT
   r.edit()
   helper.write({ baseline: 'green', candidate: 'red' })
   await proveColor(r, 'candidate', 'red', await helper.load())
-  assert.deepEqual(attest(r.checkPath, r.root), { code: 'CRITERION_CHANGED', detail: 'observation color differs between the phases' })
+  assert.deepEqual(attest(r.checkPath, r.root), { code: 'CRITERION_CHANGED', detail: 'observation "color" differs between the phases' })
 })
 
 test('F011: a pair with unchanged expectations attests OK, also when precondition names carry measured values', async () => {
@@ -412,7 +412,7 @@ test('F011: a candidate that records an extra observation is CRITERION_CHANGED',
   await p.observe('color', 'blue', { baseline: 'red', candidate: 'blue' })
   await p.observe('weight', '700', { baseline: '400', candidate: '700' })
   await p.finish()
-  assert.deepEqual(attest(r.checkPath, r.root), { code: 'CRITERION_CHANGED', detail: 'observation weight differs between the phases' })
+  assert.deepEqual(attest(r.checkPath, r.root), { code: 'CRITERION_CHANGED', detail: 'observation "weight" differs between the phases' })
 })
 
 test('F011: the CRITERION_CHANGED next step, both phases rerun from the base code, attests OK', async () => {
@@ -434,4 +434,47 @@ test('F011: a manifest without an observations list is MANIFEST_INVALID', async 
   const r = await proven()
   rewriteManifests(r, (manifest) => delete manifest.observations)
   assert.equal(attest(r.checkPath, r.root).code, 'MANIFEST_INVALID')
+})
+
+const proveSteps = async (r, phase, steps) => {
+  const p = createProof({ id: r.id, feature: 'f', route: '/', interaction: 'i', baseUrl: 'http://127.0.0.1:4100', file: r.file, shot: r.shot, phase, cwd: r.root })
+  await p.precondition('ready', true)
+  for (const [name, value, expected] of steps) await p.observe(name, value, expected)
+  await p.finish()
+}
+
+const COLOR = { baseline: 'red', candidate: 'blue' }
+const WEIGHT = { baseline: '400', candidate: '700' }
+
+test('C2: the same observations recorded in another order attest OK', async () => {
+  const r = makeRepo()
+  await proveSteps(r, 'baseline', [['color', 'red', COLOR], ['weight', '400', WEIGHT]])
+  r.edit()
+  await proveSteps(r, 'candidate', [['weight', '700', { candidate: '700', baseline: '400' }], ['color', 'blue', COLOR]])
+  assert.equal(attest(r.checkPath, r.root).code, 'OK')
+})
+
+test('C2: a changed expected value in reordered observations is CRITERION_CHANGED', async () => {
+  const r = makeRepo()
+  await proveSteps(r, 'baseline', [['color', 'red', COLOR], ['weight', '400', WEIGHT]])
+  r.edit()
+  await proveSteps(r, 'candidate', [['weight', '700', { baseline: '300', candidate: '700' }], ['color', 'blue', COLOR]])
+  assert.deepEqual(attest(r.checkPath, r.root), { code: 'CRITERION_CHANGED', detail: 'observation "weight" differs between the phases' })
+})
+
+test('C4: a candidate without observations and a stale criterion hash is MANIFEST_INVALID naming the candidate', async () => {
+  const r = await proven()
+  const file = path.join(manifestDir(r.root, r.id), 'candidate.json')
+  const { observations, ...rest } = JSON.parse(fs.readFileSync(file, 'utf8'))
+  fs.writeFileSync(file, JSON.stringify(rest))
+  fs.appendFileSync(r.checkPath, '\n')
+  assert.deepEqual(attest(r.checkPath, r.root), { code: 'MANIFEST_INVALID', detail: 'candidate' })
+})
+
+test('C5: an observation without a name is named by its index', async () => {
+  const r = makeRepo()
+  await proveSteps(r, 'baseline', [[undefined, 'red', COLOR]])
+  r.edit()
+  await proveSteps(r, 'candidate', [[undefined, 'blue', { baseline: 'red', candidate: { not: 'red' } }]])
+  assert.deepEqual(attest(r.checkPath, r.root), { code: 'CRITERION_CHANGED', detail: 'observation #0 differs between the phases' })
 })

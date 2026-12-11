@@ -19,6 +19,7 @@ const isString = (value) => typeof value === 'string'
 const isValid = (manifest, phase) =>
   manifest !== null && typeof manifest === 'object' && manifest.phase === phase &&
   [manifest.outcome, manifest.criterionSha256, manifest.route, manifest.interaction].every(isString) &&
+  Array.isArray(manifest.observations) &&
   BROWSERS.includes(manifest.browser ?? null) &&
   manifest.tree !== null && typeof manifest.tree === 'object' && ['head', 'diff', 'untracked'].every((key) => isString(manifest.tree[key]))
 
@@ -27,9 +28,9 @@ const readManifest = (dir, phase) => {
   if (!fs.existsSync(file)) return null
   try {
     const manifest = JSON.parse(fs.readFileSync(file, 'utf8'))
-    return isValid(manifest, phase) ? manifest : { invalid: true }
+    return isValid(manifest, phase) ? manifest : { invalid: true, phase }
   } catch {
-    return { invalid: true }
+    return { invalid: true, phase }
   }
 }
 
@@ -65,7 +66,7 @@ export const attest = (checkPath, cwd = process.cwd()) => {
   const candidate = readManifest(dir, 'candidate')
   if (!candidate) return { code: 'CANDIDATE_MISSING' }
   for (const manifest of [baseline, candidate]) {
-    if (manifest.invalid) return { code: 'MANIFEST_INVALID' }
+    if (manifest.invalid) return { code: 'MANIFEST_INVALID', detail: manifest.phase }
     if (FAILED_OUTCOMES.includes(manifest.outcome)) return { code: manifest.outcome, detail: manifest.phase }
     if (manifest.outcome !== 'OBSERVED') return { code: 'MANIFEST_INVALID', detail: manifest.phase }
   }

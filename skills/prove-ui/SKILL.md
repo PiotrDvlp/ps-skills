@@ -63,7 +63,9 @@ gitignored `.claude/` dies with the worktree (2026-10-19), so checks go in `$PRO
    (`<id>-develop`). Name the correct and the broken state before writing it.
    Preconditions (route, data, market, rendered app) are separate from observations.
    An `observe` needs different baseline and candidate values (`NOT_DISTINCT` otherwise); a
-   value that must hold in both phases is a `precondition`. Assert the state a precondition
+   value that must hold in both phases is a `precondition`. Observation names and expected
+   values never depend on page data (`attest` refuses them with `CRITERION_CHANGED` when they
+   differ between the phases); put a measured value in the observed value or a precondition. Assert the state a precondition
    names (market, shop, login) from the rendered app, not from the URL.
    Prefer computed style, geometry, ARIA state or text over pixels, except for visibility and paint order (see Gotchas).
    To match a GraphQL request, use `isGraphqlOperation(request, '<OperationName>')` from the
@@ -73,7 +75,8 @@ gitignored `.claude/` dies with the worktree (2026-10-19), so checks go in `$PRO
 3. Run the adapter's harness command with `PROVE_UI_PHASE=baseline`. The manifest under
    `.distro/browser/prove-ui/<id>/baseline.json` must say `OBSERVED`. A mismatch here
    means the check is wrong: fix the check, rerun the baseline, still before any edit.
-4. Edit the product code. Never edit the check file from here on, nor a local module it imports.
+4. Edit the product code. Never edit the check file from here on, nor a local module it imports:
+   `attest` compares expected values, but not preconditions or how a value is measured.
    Keep gitignored config the app reads (env files, feature flags) unchanged until `attest`: the
    tree fingerprint does not see it, so a new value can come from the flag, not the code.
 5. Run the harness with `PROVE_UI_PHASE=candidate`.
