@@ -345,6 +345,16 @@ test('F001: a computed browser export with no recorded browser is BROWSER_UNVERI
   assert.deepEqual(attest(r.checkPath, r.root), { code: 'BROWSER_UNVERIFIED', detail: 'declared a non-literal export, recorded none' })
 })
 
+test('R3: an export * re-export with no recorded browser is BROWSER_UNVERIFIED', async () => {
+  const r = await provenDeclaring("export * from './engine.mjs'")
+  assert.deepEqual(attest(r.checkPath, r.root), { code: 'BROWSER_UNVERIFIED', detail: 'declared a non-literal export, recorded none' })
+})
+
+test('R4: a literal browser export outside chromium, firefox and webkit is BROWSER_INVALID', async () => {
+  const r = await provenDeclaring("export const browser = 'safari'")
+  assert.deepEqual(attest(r.checkPath, r.root), { code: 'BROWSER_INVALID', detail: 'declared safari' })
+})
+
 test('F001: a webkit check recorded in webkit attests OK', async () => {
   const r = await provenDeclaring("export const browser = 'webkit'", 'webkit')
   assert.equal(attest(r.checkPath, r.root).code, 'OK')

@@ -34,12 +34,14 @@ const readManifest = (dir, phase) => {
 
 /**
  * Refuses a pair when the check declares an engine other than chromium that a manifest does not record (a repo's own
- * harness ignores the export). Reads the export from the source, never by importing it; criterionSha256 pins those bytes.
+ * harness ignores the export), and a literal export outside BROWSERS. `export *` counts as a non-literal export.
+ * Reads the export from the source, never by importing it; criterionSha256 pins those bytes.
  */
 const unverifiedBrowser = (source, manifests) => {
   const literal = source.match(/^\s*export\s+(?:const|let|var)\s+browser\s*=\s*(['"`])(\w+)\1\s*;?\s*(?:\/\/.*)?$/m)
-  const declared = literal ? literal[2] : /^\s*export\s+(?:(?:const|let|var|function)\s+browser\b|\{[^}]*\bbrowser\b)/m.test(source) ? undefined : null
+  const declared = literal ? literal[2] : /^\s*export\s*(?:(?:const|let|var|function)\s+browser\b|\{[^}]*\bbrowser\b|\*\s*from\b)/m.test(source) ? undefined : null
   if (declared === null || declared === 'chromium') return null
+  if (declared !== undefined && !BROWSERS.includes(declared)) return { code: 'BROWSER_INVALID', detail: `declared ${declared}` }
   const recorded = manifests.map((m) => m.browser ?? null)
   if (declared !== undefined ? recorded.every((b) => b === declared) : recorded.every((b) => b !== null)) return null
   const shown = [...new Set(recorded.map((b) => b ?? 'none'))].join(' vs ')
