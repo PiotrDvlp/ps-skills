@@ -17,12 +17,12 @@ const EXP = { baseline: 'rgba(0, 0, 0, 0)', candidate: { not: 'rgba(0, 0, 0, 0)'
 const VALUE = { baseline: 'rgba(0, 0, 0, 0)', candidate: 'rgb(16, 16, 16)' }
 
 const prove = async (r, phase, { ready = true, value = VALUE[phase], file = r.file, browser } = {}) => {
-  if (browser) process.env.PROVE_UI_BROWSER = browser
+  if (browser) Object.defineProperty(globalThis, Symbol.for('prove-ui.browser'), { value: browser, configurable: true })
   let p
   try {
     p = createProof({ id: r.id, feature: 'f', route: '/', interaction: 'focus link', baseUrl: 'http://127.0.0.1:4100', file, shot: r.shot, phase, cwd: r.root })
   } finally {
-    delete process.env.PROVE_UI_BROWSER
+    delete globalThis[Symbol.for('prove-ui.browser')]
   }
   try {
     await p.precondition('ready', ready)
@@ -268,6 +268,45 @@ test('browser: a webkit baseline with a firefox candidate is BROWSER_MISMATCH', 
 test('browser: a null baseline with a webkit candidate is BROWSER_MISMATCH', async () => {
   const r = await provenIn(undefined, 'webkit')
   assert.deepEqual(attest(r.checkPath, r.root), { code: 'BROWSER_MISMATCH', detail: 'none vs webkit' })
+})
+
+const withPreUpgradeBaseline = async (candidateBrowser) => {
+  const r = await provenIn(undefined, candidateBrowser)
+  const file = path.join(manifestDir(r.root, r.id), 'baseline.json')
+  const { browser, ...rest } = JSON.parse(fs.readFileSync(file, 'utf8'))
+  fs.writeFileSync(file, JSON.stringify(rest))
+  return r
+}
+
+test('F003: a baseline without the browser key and a chromium candidate attest as before the upgrade', async () => {
+  const r = await withPreUpgradeBaseline('chromium')
+  const result = attest(r.checkPath, r.root)
+  assert.equal(result.code, 'OK', JSON.stringify(result))
+  assert.ok(result.line.startsWith('verified in-browser: / — focus link'), result.line)
+})
+
+test('F003: an explicit null baseline with a chromium candidate, or a keyless baseline with a webkit one, is BROWSER_MISMATCH', async () => {
+  const explicit = await provenIn(undefined, 'chromium')
+  assert.deepEqual(attest(explicit.checkPath, explicit.root), { code: 'BROWSER_MISMATCH', detail: 'none vs chromium' })
+  const keyless = await withPreUpgradeBaseline('webkit')
+  assert.deepEqual(attest(keyless.checkPath, keyless.root), { code: 'BROWSER_MISMATCH', detail: 'none vs webkit' })
+})
+
+test('F003: the BROWSER_MISMATCH next step, a baseline rerun from a base checkout, attests OK', async () => {
+  const fix = makeRepo()
+  await prove(fix, 'baseline', { browser: 'webkit' })
+  fix.edit()
+  await prove(fix, 'candidate', { browser: 'chromium' })
+  assert.equal(attest(fix.checkPath, fix.root).code, 'BROWSER_MISMATCH')
+  const base = baseCheckout(fix)
+  Object.defineProperty(globalThis, Symbol.for('prove-ui.browser'), { value: 'chromium', configurable: true })
+  try {
+    await proveBaselineIn(base, fix)
+  } finally {
+    delete globalThis[Symbol.for('prove-ui.browser')]
+  }
+  base.remove()
+  assert.equal(attest(fix.checkPath, fix.root).code, 'OK')
 })
 
 test('browser: an unsupported browser label is MANIFEST_INVALID', async () => {

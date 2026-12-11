@@ -252,6 +252,22 @@ export default async () => fs.writeFileSync(${JSON.stringify(seen)}, String(proc
   assert.equal(fs.readFileSync(seen, 'utf8'), 'chromium')
 })
 
+test('F002: a check that assigns PROVE_UI_BROWSER cannot change the recorded browser', async () => {
+  const r = repoWithScript(`import { createProof } from ${JSON.stringify(new URL('../lib/proof.mjs', import.meta.url).href)}
+export default async ({ shot }) => {
+  process.env.PROVE_UI_BROWSER = 'webkit'
+  const p = createProof({ id: 'check', feature: 'f', route: '/', interaction: 'i', baseUrl: '', file: import.meta.url, shot })
+  await p.precondition('ready', true)
+  await p.observe('v', 'old', { baseline: 'old', candidate: 'new' })
+  await p.finish()
+}
+`)
+  const out = await cli(['run', 'check.mjs'], { cwd: r.root, home: tempHome(), env: { PROVE_UI_PHASE: 'baseline' } })
+  assert.equal(out.status, 0, out.stderr)
+  const manifest = JSON.parse(fs.readFileSync(path.join(r.root, '.distro', 'browser', 'prove-ui', 'check', 'baseline.json'), 'utf8'))
+  assert.equal(manifest.browser, 'chromium')
+})
+
 test("browser export: 'safari' is BROWSER_INVALID before the dev server starts", async () => {
   const r = withDevScript(repoWithScript("export const browser = 'safari'\nexport default async () => {}\n"), 'touch served')
   const out = await cli(['run', 'check.mjs', '--serve'], { cwd: r.root, home: tempHome() })

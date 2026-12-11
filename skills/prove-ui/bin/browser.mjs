@@ -287,6 +287,7 @@ const runCmd = async (argv) => {
       return p
     }
     process.env.PROVE_UI_BROWSER = engine
+    Object.defineProperty(globalThis, Symbol.for('prove-ui.browser'), { value: engine })
 
     let timer
     const expired = new Promise((_, reject) => {

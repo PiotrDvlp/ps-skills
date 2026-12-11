@@ -69,7 +69,9 @@ export const attest = (checkPath, cwd = process.cwd()) => {
   const current = sha256(fs.readFileSync(check))
   if (baseline.criterionSha256 !== current || candidate.criterionSha256 !== current) return { code: 'CRITERION_CHANGED' }
   const browser = baseline.browser ?? null
-  if (browser !== (candidate.browser ?? null)) return { code: 'BROWSER_MISMATCH', detail: `${browser ?? 'none'} vs ${candidate.browser ?? 'none'}` }
+  // A baseline without the key predates the field; the skill harness then always ran chromium.
+  const preUpgrade = !('browser' in baseline) && candidate.browser === 'chromium'
+  if (!preUpgrade && browser !== (candidate.browser ?? null)) return { code: 'BROWSER_MISMATCH', detail: `${browser ?? 'none'} vs ${candidate.browser ?? 'none'}` }
   if (isString(baseline.codeRoot) && baseline.codeRoot !== root) {
     if (baseline.tree.diff !== EMPTY || baseline.tree.untracked !== EMPTY) return { code: 'BASELINE_DIRTY' }
     if (!isAncestor(root, baseline.tree.head, candidate.tree.head)) return { code: 'BASELINE_NOT_ANCESTOR' }
