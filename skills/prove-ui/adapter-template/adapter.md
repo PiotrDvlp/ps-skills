@@ -15,6 +15,8 @@ Conditions the harness itself needs (branch, ports, env files, other servers).
 `.distro/` must be gitignored (or in `.git/info/exclude`); `createProof` refuses with
 `DISTRO_NOT_IGNORED` otherwise.
 Checks with `export const browser = 'webkit'` or `'firefox'` need the harness run with the sandbox off.
+`--serve` drives only a dev server it can prove it started: a Node process that keeps the inherited
+`NODE_OPTIONS` and binds 127.0.0.1 on `--port`; anything else ends in `BROWSER_PORT_BUSY`.
 
 ## Base checkout
 

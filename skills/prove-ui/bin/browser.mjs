@@ -52,8 +52,9 @@ const samePath = (a, b) => {
 }
 
 const devServerPort = (slug) => 4100 + (parseInt(slug.slice(0, 4), 16) % 800)
+const userTmp = () => path.join('/tmp', `claude-${process.getuid()}`)
 /** vite-node serves over a unix socket in TMPDIR, so the path stays short; Nitro moves to TCP via NITRO_NO_UNIX_SOCKET. */
-const devServerTmp = (slug) => path.join('/tmp', `claude-${process.getuid()}`, `dv-${slug.slice(0, 8)}`)
+const devServerTmp = (slug) => path.join(userTmp(), `dv-${slug.slice(0, 8)}`)
 
 const USAGE = `usage: browser run <script.mjs> [--serve] [--timeout <seconds>]
 
@@ -61,7 +62,8 @@ const USAGE = `usage: browser run <script.mjs> [--serve] [--timeout <seconds>]
   \`browser\` export) from the checkout root. The export receives { page, context, shot, baseUrl };
   shot(name, { fullPage }) saves <run>/<name>.png under .distro/browser/: the viewport, or the
   whole page when fullPage is true. --serve starts npm run dev on the branch's port first and
-  always stops it. Default timeout 180 s, dev-server start included.`
+  always stops it; it refuses a port another run holds or that a server it did not start answers.
+  Default timeout 180 s, dev-server start included.`
 
 const flagValue = (argv, name) => {
   const i = argv.indexOf(`--${name}`)
@@ -71,7 +73,8 @@ const flagValue = (argv, name) => {
   return v
 }
 
-const PROXY_PRELOAD = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'lib','dev-server-proxy.mjs')
+const LIB = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'lib')
+const PRELOADS = ['dev-server-proxy.mjs', 'dev-server-listen.mjs'].map((f) => `--import ${pathToFileURL(path.join(LIB, f)).href}`).join(' ')
 const runtimePath = () => path.join(os.homedir(), '.dev-browser', 'node_modules', 'playwright', 'index.mjs')
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -160,18 +163,54 @@ const startBrowser = async ({ playwright, name, profile, proxy, deadline, own })
   }
 }
 
-const groupAlive = (pid) => {
+/** EPERM counts as alive: inside the Claude Code sandbox a live process this command did not start answers EPERM, a missing one ESRCH. */
+const alive = (target) => {
   try {
-    process.kill(-pid, 0)
+    process.kill(target, 0)
     return true
   } catch (e) {
     return e.code === 'EPERM'
   }
 }
 
+const groupAlive = (pid) => alive(-pid)
+
+/**
+ * Claims `port` for this process across every worktree of this user: writes `<userTmp>/prove-ui-ports/<port>/<pid>`,
+ * removes entries of dead pids, and throws BROWSER_PORT_BUSY (after removing its own entry) when another live pid has one.
+ * Two runs that claim at the same instant both refuse, never both proceed. Returns the release function.
+ */
+const claimPort = (port) => {
+  const dir = path.join(userTmp(), 'prove-ui-ports', String(port))
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+  const own = path.join(dir, String(process.pid))
+  fs.writeFileSync(own, '')
+  const release = () => fs.rmSync(own, { force: true })
+  const holders = []
+  for (const name of fs.readdirSync(dir)) {
+    const pid = Number(name)
+    if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) continue
+    if (alive(pid)) holders.push(pid)
+    else fs.rmSync(path.join(dir, name), { force: true })
+  }
+  if (holders.length > 0) {
+    release()
+    fail('BROWSER_PORT_BUSY', `another prove-ui run (pid ${holders.join(', ')}) holds port ${port}`, ['two branches map to this port; wait until that run ends, then rerun', `if no prove-ui run is active, the pid was reused: remove ${dir}/${holders[0]}`])
+  }
+  return release
+}
+
 const serve = ({ worktree, port, log, tmpdir }) => {
   const out = fs.openSync(log, 'a')
-  const child = spawn('npm', ['run', 'dev', '--', '--host', '127.0.0.1', '--port', String(port)], { cwd: worktree, detached: true, stdio: ['ignore', out, out], env: { ...process.env, NODE_USE_ENV_PROXY: process.env.NODE_USE_ENV_PROXY ?? '1', TMPDIR: tmpdir, NITRO_NO_UNIX_SOCKET: '1', NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --import ${pathToFileURL(PROXY_PRELOAD).href}`.trim(), BROWSER_PROXY_LOG: path.join(path.dirname(log), 'dev-proxy.log') } })
+  const listenLog = path.join(path.dirname(log), 'dev-listen.log')
+  const child = spawn('npm', ['run', 'dev', '--', '--host', '127.0.0.1', '--port', String(port)], { cwd: worktree, detached: true, stdio: ['ignore', out, out], env: { ...process.env, NODE_USE_ENV_PROXY: process.env.NODE_USE_ENV_PROXY ?? '1', TMPDIR: tmpdir, NITRO_NO_UNIX_SOCKET: '1', NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} ${PRELOADS}`.trim(), BROWSER_PROXY_LOG: path.join(path.dirname(log), 'dev-proxy.log'), BROWSER_LISTEN_LOG: listenLog } })
+  const listening = () => {
+    try {
+      return fs.readFileSync(listenLog, 'utf8').split('\n').filter(Boolean)
+    } catch {
+      return []
+    }
+  }
   let exited = null
   child.on('exit', (code, signal) => {
     exited = signal ?? code ?? 'exit'
@@ -190,9 +229,19 @@ const serve = ({ worktree, port, log, tmpdir }) => {
     }
     fail('BROWSER_SERVER_LEFT_RUNNING', `the dev server's process group ${child.pid} survived SIGKILL`, [`log: ${log}`])
   }
+  /** Resolves once port answers and this run's server recorded binding 127.0.0.1:port; a port that answers without that record on two polls in a row is BROWSER_PORT_BUSY. */
   const ready = async (deadline) => {
-    while (!(await portOpen(port))) {
-      if (exited !== null) fail('BROWSER_SERVER_FAILED', `npm run dev exited (${exited}) before port ${port} opened`, [`log: ${log}`])
+    let stranger = false
+    for (;;) {
+      const open = await portOpen(port)
+      const bound = listening()
+      if (open && bound.includes(`127.0.0.1 ${port}`)) return
+      if (open && stranger) {
+        const why = bound.length === 0 ? 'its Node processes recorded no listening socket: the dev script replaces NODE_OPTIONS, or the server is not a Node process' : `it listens on ${bound.join(', ')} instead`
+        fail('BROWSER_PORT_BUSY', `port ${port} answers, but this run's dev server did not bind it (${why})`, ['another server took the port while this one started: run the doctor preflight, and rerun once the port is free', 'if the dev server never binds 127.0.0.1 on --port itself, --serve cannot prove it: stop and report', `log: ${log}`])
+      }
+      stranger = open
+      if (exited !== null && !open) fail('BROWSER_SERVER_FAILED', `npm run dev exited (${exited}) before port ${port} opened`, [`log: ${log}`])
       if (Date.now() > deadline) fail('BROWSER_TIMEOUT', `the dev server did not open port ${port} within the timeout`, [`log: ${log}`])
       await sleep(500)
     }
@@ -257,6 +306,7 @@ const runCmd = async (argv) => {
   const deadline = Date.now() + timeout * 1000
 
   let server = null
+  let releasePort = null
   let context = null
   let launch = null
   let settled = false
@@ -273,6 +323,8 @@ const runCmd = async (argv) => {
     try {
       if (s) await s.stop()
     } finally {
+      releasePort?.()
+      releasePort = null
       fs.rmSync(profile, { recursive: true, force: true })
       fs.rmSync(tmp, { recursive: true, force: true })
     }
@@ -288,7 +340,8 @@ const runCmd = async (argv) => {
 
   try {
     if (argv.includes('--serve')) {
-      if (await portOpen(port)) fail('BROWSER_PORT_BUSY', `port ${port} already accepts connections`, ['a dev server for this branch is still running; stop it before --serve'])
+      releasePort = claimPort(port)
+      if (await portOpen(port)) fail('BROWSER_PORT_BUSY', `port ${port} already accepts connections`, ['a dev server for this branch, or for another branch that maps to this port, is still running; rerun once it has stopped'])
       const serverTmp = devServerTmp(id.slug)
       fs.mkdirSync(serverTmp, { recursive: true, mode: 0o700 })
       server = serve({ worktree: id.topLevel, port, log: path.join(run, 'dev-server.log'), tmpdir: serverTmp })
