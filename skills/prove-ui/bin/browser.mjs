@@ -200,6 +200,21 @@ const serve = ({ worktree, port, log, tmpdir }) => {
   return { stop, ready }
 }
 
+/** Imports the check (its top-level code runs here, so TMPDIR must already be the run's tmp) and the runtime; validates the export and the engine executable. */
+const loadCheck = async (scriptPath, runtime) => {
+  const mod = await import(pathToFileURL(scriptPath).href)
+  if (typeof mod.default !== 'function') fail('BROWSER_SCRIPT_INVALID', `${scriptPath} has no default-exported function`)
+  const engine = browserOf(mod, scriptPath)
+  const playwright = await import(pathToFileURL(runtime).href)
+  if (engine !== 'chromium') {
+    const executable = playwright[engine].executablePath()
+    if (!fs.existsSync(executable)) {
+      fail('BROWSER_RUNTIME_MISSING', `no ${engine} executable at ${executable}`, [`node ~/.dev-browser/node_modules/playwright/cli.js install ${engine}`])
+    }
+  }
+  return { mod, engine, playwright }
+}
+
 const runCmd = async (argv) => {
   const script = argv[1]
   if (!script || script.startsWith('--')) fail('USAGE', USAGE)
@@ -213,18 +228,6 @@ const runCmd = async (argv) => {
   if (!fs.existsSync(runtime)) {
     fail('BROWSER_RUNTIME_MISSING', `no Playwright runtime at ${runtime}`, ['npm i -g dev-browser@0.2.9, then dev-browser install (see the dev-browser skill)'])
   }
-  const mod = await import(pathToFileURL(scriptPath).href)
-  if (typeof mod.default !== 'function') fail('BROWSER_SCRIPT_INVALID', `${scriptPath} has no default-exported function`)
-  const engine = browserOf(mod, scriptPath)
-  const playwright = await import(pathToFileURL(runtime).href)
-  if (engine !== 'chromium') {
-    const executable = playwright[engine].executablePath()
-    if (!fs.existsSync(executable)) {
-      fail('BROWSER_RUNTIME_MISSING', `no ${engine} executable at ${executable}`, [`node ~/.dev-browser/node_modules/playwright/cli.js install ${engine}`])
-    }
-  }
-
-  const port = devServerPort(id.slug)
   const root = path.join(id.topLevel, '.distro', 'browser')
   fs.mkdirSync(root, { recursive: true })
   const run = fs.mkdtempSync(path.join(root, `run-${new Date().toISOString().replace(/[:.]/g, '-')}-`))
@@ -232,6 +235,12 @@ const runCmd = async (argv) => {
   const profile = path.join(run, 'profile')
   fs.mkdirSync(tmp)
   process.env.TMPDIR = tmp
+  const { mod, engine, playwright } = await loadCheck(scriptPath, runtime).catch((e) => {
+    fs.rmSync(run, { recursive: true, force: true })
+    throw e
+  })
+
+  const port = devServerPort(id.slug)
   const deadline = Date.now() + timeout * 1000
 
   let server = null
