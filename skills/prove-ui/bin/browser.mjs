@@ -215,6 +215,8 @@ const loadCheck = async (scriptPath, runtime) => {
   return { mod, engine, playwright }
 }
 
+const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP']
+
 const runCmd = async (argv) => {
   const script = argv[1]
   if (!script || script.startsWith('--')) fail('USAGE', USAGE)
@@ -235,10 +237,21 @@ const runCmd = async (argv) => {
   const profile = path.join(run, 'profile')
   fs.mkdirSync(tmp)
   process.env.TMPDIR = tmp
-  const { mod, engine, playwright } = await loadCheck(scriptPath, runtime).catch((e) => {
+  let label = null
+  Object.defineProperty(globalThis, Symbol.for('prove-ui.browser'), { get: () => label })
+  const abandon = () => {
     fs.rmSync(run, { recursive: true, force: true })
-    throw e
-  })
+    process.exit(130)
+  }
+  for (const signal of SIGNALS) process.on(signal, abandon)
+  const { mod, engine, playwright } = await loadCheck(scriptPath, runtime)
+    .catch((e) => {
+      fs.rmSync(run, { recursive: true, force: true })
+      throw e
+    })
+    .finally(() => {
+      for (const signal of SIGNALS) process.off(signal, abandon)
+    })
 
   const port = devServerPort(id.slug)
   const deadline = Date.now() + timeout * 1000
@@ -270,9 +283,7 @@ const runCmd = async (argv) => {
     stopping = true
     cleanup().finally(() => process.exit(130))
   }
-  process.on('SIGINT', onSignal)
-  process.on('SIGTERM', onSignal)
-  process.on('SIGHUP', onSignal)
+  for (const signal of SIGNALS) process.on(signal, onSignal)
   for (const stream of [process.stdout, process.stderr]) stream.on('error', () => {})
 
   try {
@@ -296,7 +307,7 @@ const runCmd = async (argv) => {
       return p
     }
     process.env.PROVE_UI_BROWSER = engine
-    Object.defineProperty(globalThis, Symbol.for('prove-ui.browser'), { value: engine })
+    label = engine
 
     let timer
     const expired = new Promise((_, reject) => {

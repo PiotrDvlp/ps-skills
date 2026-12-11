@@ -268,6 +268,51 @@ export default async ({ shot }) => {
   assert.equal(manifest.browser, 'chromium')
 })
 
+test('R1: a check that assigns the browser label at top level and in default() still records the harness engine', async () => {
+  const r = repoWithScript(`import { createProof } from ${JSON.stringify(new URL('../lib/proof.mjs', import.meta.url).href)}
+const label = Symbol.for('prove-ui.browser')
+try { globalThis[label] = 'webkit' } catch {}
+export default async ({ shot }) => {
+  try { globalThis[label] = 'webkit' } catch {}
+  const p = createProof({ id: 'check', feature: 'f', route: '/', interaction: 'i', baseUrl: '', file: import.meta.url, shot })
+  await p.precondition('ready', true)
+  await p.observe('v', 'old', { baseline: 'old', candidate: 'new' })
+  await p.finish()
+}
+`)
+  const out = await cli(['run', 'check.mjs'], { cwd: r.root, home: tempHome(), env: { PROVE_UI_PHASE: 'baseline' } })
+  assert.equal(out.status, 0, out.stderr)
+  const manifest = JSON.parse(fs.readFileSync(path.join(r.root, '.distro', 'browser', 'prove-ui', 'check', 'baseline.json'), 'utf8'))
+  assert.equal(manifest.browser, 'chromium')
+})
+
+test('R2: a signal while the check top-level code awaits exits 130 and leaves no run dir', async () => {
+  for (const signal of ['SIGTERM', 'SIGINT']) {
+    const r = makeRepo()
+    const loading = path.join(r.root, 'loading')
+    fs.writeFileSync(path.join(r.root, 'check.mjs'), `import fs from 'node:fs'
+fs.writeFileSync(${JSON.stringify(loading)}, '')
+await new Promise(() => setInterval(() => {}, 1000))
+export default async () => {}
+`)
+    const out = await cli(['run', 'check.mjs'], {
+      cwd: r.root,
+      home: tempHome(),
+      onChild: (child) => {
+        const poll = setInterval(() => {
+          if (!fs.existsSync(loading)) return
+          clearInterval(poll)
+          child.kill(signal)
+        }, 10)
+        child.once('close', () => clearInterval(poll))
+      }
+    })
+    assert.equal(out.status, 130, `${signal}: ${out.stderr}`)
+    const runs = path.join(r.root, '.distro', 'browser')
+    assert.deepEqual(fs.existsSync(runs) ? fs.readdirSync(runs) : [], [], `${signal} left a run dir`)
+  }
+})
+
 test('F004: top-level temp files of a check stay in the run tmp and are removed, on success, BROWSER_INVALID and BROWSER_RUNTIME_MISSING', async () => {
   const cases = [['', null, undefined], ["export const browser = 'safari'\n", 'BROWSER_INVALID', undefined], ["export const browser = 'webkit'\n", 'BROWSER_RUNTIME_MISSING', { webkit: { executable: '/nonexistent/webkit' } }]]
   for (const [exportLine, code, fake] of cases) {
