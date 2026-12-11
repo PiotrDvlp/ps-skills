@@ -18,7 +18,7 @@ const isString = (value) => typeof value === 'string'
 const isValid = (manifest, phase) =>
   manifest !== null && typeof manifest === 'object' && manifest.phase === phase &&
   [manifest.outcome, manifest.criterionSha256, manifest.route, manifest.interaction].every(isString) &&
-  BROWSERS.includes(manifest.browser ?? null) &&
+  BROWSERS.includes(manifest.browser ?? null) && (manifest.branch === undefined || manifest.branch === null || isString(manifest.branch)) &&
   manifest.tree !== null && typeof manifest.tree === 'object' && ['head', 'diff', 'untracked'].every((key) => isString(manifest.tree[key]))
 
 const readManifest = (dir, phase) => {
@@ -77,6 +77,11 @@ export const attest = (checkPath, cwd = process.cwd()) => {
   if (isString(baseline.codeRoot) && baseline.codeRoot !== root) {
     if (baseline.tree.diff !== EMPTY || baseline.tree.untracked !== EMPTY) return { code: 'BASELINE_DIRTY' }
     if (!isAncestor(root, baseline.tree.head, candidate.tree.head)) return { code: 'BASELINE_NOT_ANCESTOR' }
+  } else if ('branch' in baseline && 'branch' in candidate) {
+    // Same checkout: the branch name survives a rebase or amend, a switch to a twin branch changes it. A manifest
+    // without the key predates the field and keeps the old same-root rule. Two detached HEADs have no name to compare.
+    if (baseline.branch !== candidate.branch) return { code: 'BASELINE_BRANCH_CHANGED', detail: `${baseline.branch ?? 'detached'} vs ${candidate.branch ?? 'detached'}` }
+    if (baseline.branch === null && !isAncestor(root, baseline.tree.head, candidate.tree.head)) return { code: 'BASELINE_NOT_ANCESTOR' }
   }
   const unverified = unverifiedBrowser(fs.readFileSync(check, 'utf8'), [baseline, candidate])
   if (unverified) return unverified

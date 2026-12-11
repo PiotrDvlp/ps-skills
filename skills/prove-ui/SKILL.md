@@ -59,8 +59,10 @@ gitignored `.claude/` dies with the worktree (2026-10-19), so checks go in `$PRO
    Call `createProof` inside `default()`, never at the top level: the harness knows the engine only after it imports the check, so a top-level call records no browser.
    `${CLAUDE_SKILL_DIR}` is the directory holding this file; resolve it yourself when the variable is not substituted (Codex does not substitute it). Write the resolved absolute path into the check file.
    `id` equals the file name. Every checkout of the repo shares `checks/`, so a check
-   proven on two branches at once (main and develop twins) gets one id per branch
-   (`<id>-develop`). Name the correct and the broken state before writing it.
+   proven on two branches (main and develop twins), at once or one after the other in the same
+   checkout, gets one id per branch (`<id>-develop`); `attest` refuses a baseline from another
+   branch with `BASELINE_BRANCH_CHANGED`. A rebase or amend keeps the branch name, so the
+   baseline stays valid. Name the correct and the broken state before writing it.
    Preconditions (route, data, market, rendered app) are separate from observations.
    An `observe` needs different baseline and candidate values (`NOT_DISTINCT` otherwise); a
    value that must hold in both phases is a `precondition`. Assert the state a precondition

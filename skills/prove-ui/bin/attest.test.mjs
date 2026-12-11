@@ -364,3 +364,117 @@ test('F001: a chromium export with no recorded browser still attests OK', async 
   const r = await provenDeclaring("export const browser = 'chromium'")
   assert.equal(attest(r.checkPath, r.root).code, 'OK')
 })
+
+const gitIn = (root, ...args) => {
+  const result = spawnSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', ...args], { cwd: root, encoding: 'utf8' })
+  assert.equal(result.status, 0, `git ${args.join(' ')}: ${result.stderr}`)
+  return result.stdout.trim()
+}
+
+const commitAll = (root, message) => {
+  gitIn(root, 'add', '.')
+  gitIn(root, 'commit', '-q', '-m', message)
+}
+
+/** Twin branches from one shared commit: fix-develop has a develop-only commit, so the baseline commit is its ancestor. */
+const twinBranches = () => {
+  const r = makeRepo()
+  gitIn(r.root, 'switch', '-q', '-c', 'fix-develop')
+  fs.writeFileSync(path.join(r.root, 'develop.txt'), 'develop only\n')
+  commitAll(r.root, 'develop')
+  gitIn(r.root, 'switch', '-q', '-c', 'fix-main', 'HEAD~1')
+  return r
+}
+
+/** F009 trace: proven on fix-main, then `git switch fix-develop` in the same checkout and a candidate-only rerun. */
+const switchedAfterProof = async () => {
+  const r = twinBranches()
+  await prove(r, 'baseline')
+  r.edit()
+  await prove(r, 'candidate')
+  assert.equal(attest(r.checkPath, r.root).code, 'OK')
+  commitAll(r.root, 'fix on main')
+  gitIn(r.root, 'switch', '-q', 'fix-develop')
+  r.edit()
+  await prove(r, 'candidate')
+  return r
+}
+
+test('F009: a candidate-only rerun after a branch switch in the same checkout is BASELINE_BRANCH_CHANGED', async () => {
+  const r = await switchedAfterProof()
+  assert.deepEqual(attest(r.checkPath, r.root), { code: 'BASELINE_BRANCH_CHANGED', detail: 'fix-main vs fix-develop' })
+})
+
+test('F009: the BASELINE_BRANCH_CHANGED next step, a baseline rerun from a base checkout of this branch, attests OK', async () => {
+  const r = await switchedAfterProof()
+  assert.equal(attest(r.checkPath, r.root).code, 'BASELINE_BRANCH_CHANGED')
+  const base = baseCheckout(r)
+  await proveBaselineIn(base, r)
+  base.remove()
+  assert.equal(attest(r.checkPath, r.root).code, 'OK')
+})
+
+test('F009: a baseline without the branch key keeps the old same-root rule', async () => {
+  const r = await switchedAfterProof()
+  const file = path.join(manifestDir(r.root, r.id), 'baseline.json')
+  const { branch, ...rest } = JSON.parse(fs.readFileSync(file, 'utf8'))
+  assert.equal(branch, 'fix-main')
+  fs.writeFileSync(file, JSON.stringify(rest))
+  assert.equal(attest(r.checkPath, r.root).code, 'OK')
+})
+
+test('F009: a branch that is neither a string nor null is MANIFEST_INVALID', async () => {
+  const r = await proven()
+  rewriteManifests(r, (manifest) => { manifest.branch = 7 })
+  assert.equal(attest(r.checkPath, r.root).code, 'MANIFEST_INVALID')
+})
+
+test('F009: a baseline on a detached HEAD with a candidate on a branch is BASELINE_BRANCH_CHANGED', async () => {
+  const r = twinBranches()
+  gitIn(r.root, 'switch', '-q', '--detach', 'fix-develop')
+  await prove(r, 'baseline')
+  gitIn(r.root, 'switch', '-q', 'fix-main')
+  r.edit()
+  await prove(r, 'candidate')
+  assert.deepEqual(attest(r.checkPath, r.root), { code: 'BASELINE_BRANCH_CHANGED', detail: 'detached vs fix-main' })
+})
+
+test('F009: both phases on a detached HEAD attest OK on the same line and BASELINE_NOT_ANCESTOR across lines', async () => {
+  const r = twinBranches()
+  gitIn(r.root, 'switch', '-q', '--detach', 'fix-develop')
+  await prove(r, 'baseline')
+  r.edit()
+  await prove(r, 'candidate')
+  assert.equal(attest(r.checkPath, r.root).code, 'OK')
+  commitAll(r.root, 'fix on detached develop')
+  gitIn(r.root, 'switch', '-q', '--detach', 'fix-main')
+  r.edit()
+  await prove(r, 'candidate')
+  assert.equal(attest(r.checkPath, r.root).code, 'BASELINE_NOT_ANCESTOR')
+})
+
+test('F009: a candidate rerun after a rebase of the same branch still attests OK', async () => {
+  const r = twinBranches()
+  fs.writeFileSync(path.join(r.root, 'main.txt'), 'main only\n')
+  commitAll(r.root, 'main prep')
+  await prove(r, 'baseline')
+  r.edit()
+  commitAll(r.root, 'fix')
+  const baselineHead = gitIn(r.root, 'rev-parse', 'HEAD~1')
+  gitIn(r.root, 'rebase', '-q', 'fix-develop')
+  assert.notEqual(spawnSync('git', ['merge-base', '--is-ancestor', baselineHead, 'HEAD'], { cwd: r.root }).status, 0)
+  await prove(r, 'candidate')
+  assert.equal(attest(r.checkPath, r.root).code, 'OK')
+})
+
+test('F009: a candidate rerun after an amend of the same branch still attests OK', async () => {
+  const r = twinBranches()
+  await prove(r, 'baseline')
+  r.edit()
+  commitAll(r.root, 'fix')
+  fs.appendFileSync(path.join(r.root, 'app.css'), 'a { outline-offset: 2px }\n')
+  gitIn(r.root, 'add', '.')
+  gitIn(r.root, 'commit', '-q', '--amend', '--no-edit')
+  await prove(r, 'candidate')
+  assert.equal(attest(r.checkPath, r.root).code, 'OK')
+})
