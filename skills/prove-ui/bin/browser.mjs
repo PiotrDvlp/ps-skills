@@ -61,7 +61,7 @@ const USAGE = `usage: browser run <script.mjs> [--serve] [--timeout <seconds>]
   \`browser\` export) from the checkout root. The export receives { page, context, shot, baseUrl };
   shot(name, { fullPage }) saves <run>/<name>.png under .distro/browser/: the viewport, or the
   whole page when fullPage is true. --serve starts npm run dev on the branch's port first and
-  always stops it. Default timeout 180 s, dev-server start included.`
+  always stops it. Default timeout 180 s, check loading and dev-server start included.`
 
 const flagValue = (argv, name) => {
   const i = argv.indexOf(`--${name}`)
@@ -202,12 +202,17 @@ const serve = ({ worktree, port, log, tmpdir }) => {
 
 /** Imports the check (its top-level code runs here, so TMPDIR must already be the run's tmp) and the runtime; validates the export and the engine executable. */
 const loadCheck = async (scriptPath, runtime) => {
-  const mod = await import(pathToFileURL(scriptPath).href)
+  const mod = await import(pathToFileURL(scriptPath).href).catch((e) => fail('BROWSER_SCRIPT_FAILED', `${path.basename(scriptPath)} could not be loaded: ${e?.message ?? e}`))
   if (typeof mod.default !== 'function') fail('BROWSER_SCRIPT_INVALID', `${scriptPath} has no default-exported function`)
   const engine = browserOf(mod, scriptPath)
   const playwright = await import(pathToFileURL(runtime).href)
   if (engine !== 'chromium') {
-    const executable = playwright[engine].executablePath()
+    let executable
+    try {
+      executable = playwright[engine].executablePath()
+    } catch (e) {
+      fail('BROWSER_RUNTIME_MISSING', `no ${engine} executable for this host: ${e?.message ?? e}`, [`${engine} does not run on this platform; report the fix as not verified in ${engine}`])
+    }
     if (!fs.existsSync(executable)) {
       fail('BROWSER_RUNTIME_MISSING', `no ${engine} executable at ${executable}`, [`node ~/.dev-browser/node_modules/playwright/cli.js install ${engine}`])
     }
@@ -216,6 +221,7 @@ const loadCheck = async (scriptPath, runtime) => {
 }
 
 const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP']
+let runDir = null
 
 const runCmd = async (argv) => {
   const script = argv[1]
@@ -237,6 +243,15 @@ const runCmd = async (argv) => {
   const profile = path.join(run, 'profile')
   fs.mkdirSync(tmp)
   process.env.TMPDIR = tmp
+  runDir = run
+  const deadline = Date.now() + timeout * 1000
+  let loaded = false
+  let timer
+  const expired = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(loaded ? new HarnessError('BROWSER_TIMEOUT', `the script did not finish within ${timeout} s`) : new HarnessError('BROWSER_TIMEOUT', `${path.basename(scriptPath)} top-level code did not finish within ${timeout} s`, ['move the wait from the top level into default()'])), Math.max(0, deadline - Date.now()))
+    timer.unref()
+  })
+  expired.catch(() => {})
   let label = null
   Object.defineProperty(globalThis, Symbol.for('prove-ui.browser'), { get: () => label })
   const abandon = () => {
@@ -244,7 +259,7 @@ const runCmd = async (argv) => {
     process.exit(130)
   }
   for (const signal of SIGNALS) process.on(signal, abandon)
-  const { mod, engine, playwright } = await loadCheck(scriptPath, runtime)
+  const { mod, engine, playwright } = await Promise.race([loadCheck(scriptPath, runtime), expired])
     .catch((e) => {
       fs.rmSync(run, { recursive: true, force: true })
       throw e
@@ -252,9 +267,9 @@ const runCmd = async (argv) => {
     .finally(() => {
       for (const signal of SIGNALS) process.off(signal, abandon)
     })
+  loaded = true
 
   const port = devServerPort(id.slug)
-  const deadline = Date.now() + timeout * 1000
 
   let server = null
   let context = null
@@ -309,10 +324,6 @@ const runCmd = async (argv) => {
     process.env.PROVE_UI_BROWSER = engine
     label = engine
 
-    let timer
-    const expired = new Promise((_, reject) => {
-      timer = setTimeout(() => reject(new HarnessError('BROWSER_TIMEOUT', `the script did not finish within ${timeout} s`)), Math.max(0, deadline - Date.now()))
-    })
     const crashed = new Promise((_, reject) => {
       context.once('close', () => {
         if (!settled) reject(new HarnessError('BROWSER_CRASHED', `${engine} closed while the script was running`, [engine === 'chromium' ? 'a --single-process browser can crash under load; re-run once before treating it as a finding' : 're-run once before treating it as a finding']))
@@ -342,6 +353,12 @@ const cmd = process.argv[2]
 if (cmd !== 'run') {
   report(new HarnessError('USAGE', cmd ? `unknown command ${cmd}\n${USAGE}` : USAGE))
 } else {
+  /** The event loop drained while runCmd was pending: the check awaits something no handle can settle, and Node would exit 0. */
+  const stalled = () => {
+    if (runDir) fs.rmSync(runDir, { recursive: true, force: true })
+    report(new HarnessError('BROWSER_SCRIPT_STALLED', 'the check never finished: it awaits a promise that nothing can settle (no timer, socket or process is left)', ['make every await in the check settle, then rerun both phases']))
+  }
+  process.once('beforeExit', stalled)
   runCmd(process.argv.slice(2))
     .then(
       (code) => {
@@ -349,5 +366,8 @@ if (cmd !== 'run') {
       },
       report
     )
-    .finally(() => process.stdout.write('', () => process.stderr.write('', () => process.exit())))
+    .finally(() => {
+      process.off('beforeExit', stalled)
+      process.stdout.write('', () => process.stderr.write('', () => process.exit()))
+    })
 }

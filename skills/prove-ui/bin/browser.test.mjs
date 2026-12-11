@@ -12,7 +12,7 @@ import { makeRepo } from '../lib/test-repo.mjs'
 const CLI = fileURLToPath(new URL('./browser.mjs', import.meta.url))
 const REAL_RUNTIME = path.join(os.homedir(), '.dev-browser', 'node_modules', 'playwright', 'index.mjs')
 
-/** Per-engine behaviour comes from fake.json next to this file: launch ('reject' | 'hang'), timeoutMs, launchDelayMs, executable, pages ('none'), newPage, evaluate and close ('hang'). Like real Playwright, a hanging launch rejects with a TimeoutError after options.timeout ms (timeoutMs overrides that clock). */
+/** Per-engine behaviour comes from fake.json next to this file: launch ('reject' | 'hang'), timeoutMs, launchDelayMs, executable (a path, or 'throw' for Playwright's unsupported-platform error), pages ('none'), newPage, evaluate and close ('hang'). Like real Playwright, a hanging launch rejects with a TimeoutError after options.timeout ms (timeoutMs overrides that clock). */
 const FAKE_PLAYWRIGHT = `import fs from 'node:fs'
 import { EventEmitter } from 'node:events'
 import { fileURLToPath } from 'node:url'
@@ -21,7 +21,10 @@ const append = (name, entry) => fs.appendFileSync(at(name), JSON.stringify(entry
 const config = (name) => (fs.existsSync(at('fake.json')) ? JSON.parse(fs.readFileSync(at('fake.json'), 'utf8'))[name] : undefined) ?? {}
 const never = () => new Promise(() => {})
 const engine = (name) => ({
-  executablePath: () => config(name).executable ?? fileURLToPath(import.meta.url),
+  executablePath: () => {
+    if (config(name).executable === 'throw') throw new Error('Browser is not supported on current platform')
+    return config(name).executable ?? fileURLToPath(import.meta.url)
+  },
   launchPersistentContext: async (profile, options) => {
     const c = config(name)
     append('launches.jsonl', { name, args: options.args ?? [] })
@@ -311,6 +314,61 @@ export default async () => {}
     const runs = path.join(r.root, '.distro', 'browser')
     assert.deepEqual(fs.existsSync(runs) ? fs.readdirSync(runs) : [], [], `${signal} left a run dir`)
   }
+})
+
+const runDirs = (r) => {
+  const runs = path.join(r.root, '.distro', 'browser')
+  return fs.existsSync(runs) ? fs.readdirSync(runs) : []
+}
+
+for (const [name, body] of [
+  ['a syntax error', 'export default async () => { const = 1 }\n'],
+  ['a missing import', "import './nope.mjs'\nexport default async () => {}\n"],
+  ['a top-level throw', "throw new Error('top boom')\nexport default async () => {}\n"]
+]) {
+  test(`F014: a check with ${name} is BROWSER_SCRIPT_FAILED and leaves no run dir`, async () => {
+    const r = repoWithScript(body)
+    const home = tempHome()
+    const out = await cli(['run', 'check.mjs'], { cwd: r.root, home })
+    assert.equal(out.status, 1, out.stderr)
+    assert.match(out.stderr, /code: BROWSER_SCRIPT_FAILED/)
+    assert.match(out.stderr, /^error: check\.mjs could not be loaded: \S/m)
+    assert.deepEqual(runDirs(r), [])
+    assert.deepEqual(jsonl(home, 'launches.jsonl'), [])
+  })
+}
+
+test('F014: an executablePath that throws (unsupported platform) is BROWSER_RUNTIME_MISSING and leaves no run dir', async () => {
+  const r = repoWithScript("export const browser = 'webkit'\nexport default async () => {}\n")
+  const home = tempHome(true, { webkit: { executable: 'throw' } })
+  const out = await cli(['run', 'check.mjs'], { cwd: r.root, home })
+  assert.equal(out.status, 1, out.stderr)
+  assert.match(out.stderr, /code: BROWSER_RUNTIME_MISSING/)
+  assert.match(out.stderr, /Browser is not supported on current platform/)
+  assert.match(out.stderr, /help\[1\]: .*not verified in webkit/)
+  assert.deepEqual(runDirs(r), [])
+  assert.deepEqual(jsonl(home, 'launches.jsonl'), [])
+})
+
+test('F015: a top-level await longer than --timeout is BROWSER_TIMEOUT within the timeout and leaves no run dir', async () => {
+  const r = repoWithScript('await new Promise((resolve) => setTimeout(resolve, 8000))\nexport default async () => {}\n')
+  const home = tempHome()
+  const started = Date.now()
+  const out = await cli(['run', 'check.mjs', '--timeout', '1'], { cwd: r.root, home })
+  assert.ok(Date.now() - started < 5000, `took ${Date.now() - started} ms`)
+  assert.equal(out.status, 1, out.stderr)
+  assert.match(out.stderr, /code: BROWSER_TIMEOUT/)
+  assert.match(out.stderr, /^error: check\.mjs top-level code did not finish within 1 s/m)
+  assert.deepEqual(runDirs(r), [])
+  assert.deepEqual(jsonl(home, 'launches.jsonl'), [])
+})
+
+test('F015: a top-level await that never settles exits non-zero with BROWSER_SCRIPT_STALLED and leaves no run dir', async () => {
+  const r = repoWithScript('await new Promise(() => {})\nexport default async () => {}\n')
+  const out = await cli(['run', 'check.mjs'], { cwd: r.root, home: tempHome() })
+  assert.equal(out.status, 1, `status ${out.status}, stderr: ${JSON.stringify(out.stderr)}`)
+  assert.match(out.stderr, /code: BROWSER_SCRIPT_STALLED/)
+  assert.deepEqual(runDirs(r), [])
 })
 
 test('F004: top-level temp files of a check stay in the run tmp and are removed, on success, BROWSER_INVALID and BROWSER_RUNTIME_MISSING', async () => {
