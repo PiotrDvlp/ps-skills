@@ -73,7 +73,9 @@ gitignored `.claude/` dies with the worktree (2026-10-19), so checks go in `$PRO
 3. Run the adapter's harness command with `PROVE_UI_PHASE=baseline`. The manifest under
    `.distro/browser/prove-ui/<id>/baseline.json` must say `OBSERVED`. A mismatch here
    means the check is wrong: fix the check, rerun the baseline, still before any edit.
-4. Edit the product code. Never edit the check file from here on.
+4. Edit the product code. Never edit the check file from here on, nor a local module it imports.
+   Keep gitignored config the app reads (env files, feature flags) unchanged until `attest`: the
+   tree fingerprint does not see it, so a new value can come from the flag, not the code.
 5. Run the harness with `PROVE_UI_PHASE=candidate`.
 6. From the checkout root, run `node "${CLAUDE_SKILL_DIR}/bin/attest.mjs" "$PROJECT/checks/<id>.mjs"`.
    Paste its `verified in-browser` line into the completion summary. Never write that

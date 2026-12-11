@@ -364,3 +364,74 @@ test('F001: a chromium export with no recorded browser still attests OK', async 
   const r = await provenDeclaring("export const browser = 'chromium'")
   assert.equal(attest(r.checkPath, r.root).code, 'OK')
 })
+
+const withHelper = (r, expected) => {
+  fs.writeFileSync(r.checkPath, "import { expected } from './expect.mjs'\nexport default async () => {}\n")
+  const helper = path.join(path.dirname(r.checkPath), 'expect.mjs')
+  let version = 0
+  const write = (value) => fs.writeFileSync(helper, `export const expected = ${JSON.stringify(value)}\n`)
+  write(expected)
+  return {
+    write,
+    load: async () => (await import(`${pathToFileURL(helper).href}?v=${(version += 1)}`)).expected
+  }
+}
+
+const proveColor = async (r, phase, value, expected, { file = r.file, shot = r.shot, cwd = r.root, evidenceRoot, preconditions = ['ready'] } = {}) => {
+  const p = createProof({ id: r.id, feature: 'f', route: '/', interaction: 'i', baseUrl: 'http://127.0.0.1:4100', file, shot, phase, evidenceRoot, cwd })
+  for (const name of preconditions) await p.precondition(name, true)
+  await p.observe('color', value, expected)
+  await p.finish()
+}
+
+test('F011: a helper that changes the expected values between the phases is CRITERION_CHANGED', async () => {
+  const r = makeRepo()
+  const helper = withHelper(r, { baseline: 'red', candidate: 'blue' })
+  await proveColor(r, 'baseline', 'red', await helper.load())
+  r.edit()
+  helper.write({ baseline: 'green', candidate: 'red' })
+  await proveColor(r, 'candidate', 'red', await helper.load())
+  assert.deepEqual(attest(r.checkPath, r.root), { code: 'CRITERION_CHANGED', detail: 'observation color differs between the phases' })
+})
+
+test('F011: a pair with unchanged expectations attests OK, also when precondition names carry measured values', async () => {
+  const r = makeRepo()
+  const helper = withHelper(r, { baseline: 'red', candidate: 'blue' })
+  await proveColor(r, 'baseline', 'red', await helper.load(), { preconditions: ['ready', 'stops measured: 3'] })
+  r.edit()
+  await proveColor(r, 'candidate', 'blue', await helper.load(), { preconditions: ['ready', 'stops measured: 5'] })
+  assert.equal(attest(r.checkPath, r.root).code, 'OK')
+})
+
+test('F011: a candidate that records an extra observation is CRITERION_CHANGED', async () => {
+  const r = makeRepo()
+  await proveColor(r, 'baseline', 'red', { baseline: 'red', candidate: 'blue' })
+  r.edit()
+  const p = createProof({ id: r.id, feature: 'f', route: '/', interaction: 'i', baseUrl: 'http://127.0.0.1:4100', file: r.file, shot: r.shot, phase: 'candidate', cwd: r.root })
+  await p.precondition('ready', true)
+  await p.observe('color', 'blue', { baseline: 'red', candidate: 'blue' })
+  await p.observe('weight', '700', { baseline: '400', candidate: '700' })
+  await p.finish()
+  assert.deepEqual(attest(r.checkPath, r.root), { code: 'CRITERION_CHANGED', detail: 'observation weight differs between the phases' })
+})
+
+test('F011: the CRITERION_CHANGED next step, both phases rerun from the base code, attests OK', async () => {
+  const fix = makeRepo()
+  const helper = withHelper(fix, { baseline: 'red', candidate: 'blue' })
+  await proveColor(fix, 'baseline', 'red', await helper.load())
+  fix.edit()
+  helper.write({ baseline: 'red', candidate: { not: 'red' } })
+  await proveColor(fix, 'candidate', 'blue', await helper.load())
+  assert.equal(attest(fix.checkPath, fix.root).code, 'CRITERION_CHANGED')
+  const base = baseCheckout(fix)
+  await proveColor(fix, 'baseline', 'red', await helper.load(), { file: base.file, shot: base.shot, cwd: base.root, evidenceRoot: fix.root })
+  base.remove()
+  await proveColor(fix, 'candidate', 'blue', await helper.load())
+  assert.equal(attest(fix.checkPath, fix.root).code, 'OK')
+})
+
+test('F011: a manifest without an observations list is MANIFEST_INVALID', async () => {
+  const r = await proven()
+  rewriteManifests(r, (manifest) => delete manifest.observations)
+  assert.equal(attest(r.checkPath, r.root).code, 'MANIFEST_INVALID')
+})

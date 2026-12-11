@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
+import { criteriaChanged } from '../lib/criteria.mjs'
 import { manifestDir, repoRoot, sha256, treeFingerprint } from '../lib/proof.mjs'
 
 const FAILED_OUTCOMES = ['PRECONDITION_UNMET', 'BEHAVIOR_MISMATCH']
@@ -70,6 +71,8 @@ export const attest = (checkPath, cwd = process.cwd()) => {
   }
   const current = sha256(fs.readFileSync(check))
   if (baseline.criterionSha256 !== current || candidate.criterionSha256 !== current) return { code: 'CRITERION_CHANGED' }
+  const changed = criteriaChanged(baseline, candidate)
+  if (changed) return changed
   const browser = baseline.browser ?? null
   // A baseline without the key predates the field; the skill harness then always ran chromium.
   const preUpgrade = !('browser' in baseline) && candidate.browser === 'chromium'

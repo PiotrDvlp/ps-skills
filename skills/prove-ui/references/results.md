@@ -18,7 +18,7 @@
 | `NOT_A_REPO` | the harness or `attest` ran outside a checkout | run it from the checkout root |
 | `PRECONDITION_UNMET` | wrong state, data or route | fix the setup, not the code |
 | `BEHAVIOR_MISMATCH` (candidate) | the change does not do what the check declares | fix the code |
-| `CRITERION_CHANGED` | check edited after the baseline | rerun both phases from the base code |
+| `CRITERION_CHANGED` | check edited after the baseline, or an observation's name or expected values differ between the phases (the detail names it: a helper or config the check reads changed) | rerun both phases from the base code with the current check |
 | `BROWSER_MISMATCH` | baseline and candidate ran in different browsers (or one recorded none) | keep the candidate; rerun only the baseline through the candidate's harness from a clean base checkout ("Verify an existing fix", steps 3 and 5; for an uncommitted fix the base ref is `git rev-parse HEAD`), then `attest` |
 | `TREE_UNCHANGED` | both phases ran on the same code | the edit did not reach the tree |
 | `CANDIDATE_STALE` | code changed after the candidate run | rerun the candidate, then `attest` |
