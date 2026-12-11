@@ -8,6 +8,7 @@ import { manifestDir, repoRoot, sha256, treeFingerprint } from '../lib/proof.mjs
 
 const FAILED_OUTCOMES = ['PRECONDITION_UNMET', 'BEHAVIOR_MISMATCH']
 const EMPTY = sha256('')
+const BROWSERS = [null, 'chromium', 'firefox', 'webkit']
 
 const isAncestor = (root, ancestor, descendant) =>
   spawnSync('git', ['merge-base', '--is-ancestor', ancestor, descendant], { cwd: root, stdio: 'ignore' }).status === 0
@@ -17,6 +18,7 @@ const isString = (value) => typeof value === 'string'
 const isValid = (manifest, phase) =>
   manifest !== null && typeof manifest === 'object' && manifest.phase === phase &&
   [manifest.outcome, manifest.criterionSha256, manifest.route, manifest.interaction].every(isString) &&
+  BROWSERS.includes(manifest.browser ?? null) &&
   manifest.tree !== null && typeof manifest.tree === 'object' && ['head', 'diff', 'untracked'].every((key) => isString(manifest.tree[key]))
 
 const readManifest = (dir, phase) => {
@@ -28,6 +30,22 @@ const readManifest = (dir, phase) => {
   } catch {
     return { invalid: true }
   }
+}
+
+/**
+ * Refuses a pair when the check declares an engine other than chromium that a manifest does not record (a repo's own
+ * harness ignores the export), and a literal export outside BROWSERS. `export *` counts as a non-literal export.
+ * Reads the export from the source, never by importing it; criterionSha256 pins those bytes.
+ */
+const unverifiedBrowser = (source, manifests) => {
+  const literal = source.match(/^\s*export\s+(?:const|let|var)\s+browser\s*=\s*(['"`])(\w+)\1\s*;?\s*(?:\/\/.*)?$/m)
+  const declared = literal ? literal[2] : /^\s*export\s*(?:(?:const|let|var|function)\s+browser\b|\{[^}]*\bbrowser\b|\*\s*from\b)/m.test(source) ? undefined : null
+  if (declared === null || declared === 'chromium') return null
+  if (declared !== undefined && !BROWSERS.includes(declared)) return { code: 'BROWSER_INVALID', detail: `declared ${declared}` }
+  const recorded = manifests.map((m) => m.browser ?? null)
+  if (declared !== undefined ? recorded.every((b) => b === declared) : recorded.every((b) => b !== null)) return null
+  const shown = [...new Set(recorded.map((b) => b ?? 'none'))].join(' vs ')
+  return { code: 'BROWSER_UNVERIFIED', detail: `declared ${declared ?? 'a non-literal export'}, recorded ${shown}` }
 }
 
 export const attest = (checkPath, cwd = process.cwd()) => {
@@ -52,10 +70,16 @@ export const attest = (checkPath, cwd = process.cwd()) => {
   }
   const current = sha256(fs.readFileSync(check))
   if (baseline.criterionSha256 !== current || candidate.criterionSha256 !== current) return { code: 'CRITERION_CHANGED' }
+  const browser = baseline.browser ?? null
+  // A baseline without the key predates the field; the skill harness then always ran chromium.
+  const preUpgrade = !('browser' in baseline) && candidate.browser === 'chromium'
+  if (!preUpgrade && browser !== (candidate.browser ?? null)) return { code: 'BROWSER_MISMATCH', detail: `${browser ?? 'none'} vs ${candidate.browser ?? 'none'}` }
   if (isString(baseline.codeRoot) && baseline.codeRoot !== root) {
     if (baseline.tree.diff !== EMPTY || baseline.tree.untracked !== EMPTY) return { code: 'BASELINE_DIRTY' }
     if (!isAncestor(root, baseline.tree.head, candidate.tree.head)) return { code: 'BASELINE_NOT_ANCESTOR' }
   }
+  const unverified = unverifiedBrowser(fs.readFileSync(check, 'utf8'), [baseline, candidate])
+  if (unverified) return unverified
   if (isDeepStrictEqual(baseline.tree, candidate.tree)) return { code: 'TREE_UNCHANGED' }
   if (!isDeepStrictEqual(candidate.tree, treeFingerprint(root))) return { code: 'CANDIDATE_STALE' }
   for (const manifest of [baseline, candidate]) {
@@ -64,7 +88,7 @@ export const attest = (checkPath, cwd = process.cwd()) => {
   const rel = (p) => path.relative(root, p)
   return {
     code: 'OK',
-    line: `verified in-browser: ${candidate.route} — ${candidate.interaction} (baseline: ${rel(path.join(dir, 'baseline.json'))}; screenshot: ${rel(candidate.screenshot)})`
+    line: `verified in-browser${browser ? ` (${browser})` : ''}: ${candidate.route} — ${candidate.interaction} (baseline: ${rel(path.join(dir, 'baseline.json'))}; screenshot: ${rel(candidate.screenshot)})`
   }
 }
 

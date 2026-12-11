@@ -9,14 +9,21 @@ import { makeRepo } from '../lib/test-repo.mjs'
 import { attest } from './attest.mjs'
 
 delete process.env.PROVE_UI_PHASE
+delete process.env.PROVE_UI_BROWSER
 delete process.env.PROVE_UI_EVIDENCE_ROOT
 
 const CLI = fileURLToPath(new URL('./attest.mjs', import.meta.url))
 const EXP = { baseline: 'rgba(0, 0, 0, 0)', candidate: { not: 'rgba(0, 0, 0, 0)' } }
 const VALUE = { baseline: 'rgba(0, 0, 0, 0)', candidate: 'rgb(16, 16, 16)' }
 
-const prove = async (r, phase, { ready = true, value = VALUE[phase], file = r.file } = {}) => {
-  const p = createProof({ id: r.id, feature: 'f', route: '/', interaction: 'focus link', baseUrl: 'http://127.0.0.1:4100', file, shot: r.shot, phase, cwd: r.root })
+const prove = async (r, phase, { ready = true, value = VALUE[phase], file = r.file, browser } = {}) => {
+  if (browser) Object.defineProperty(globalThis, Symbol.for('prove-ui.browser'), { value: browser, configurable: true })
+  let p
+  try {
+    p = createProof({ id: r.id, feature: 'f', route: '/', interaction: 'focus link', baseUrl: 'http://127.0.0.1:4100', file, shot: r.shot, phase, cwd: r.root })
+  } finally {
+    delete globalThis[Symbol.for('prove-ui.browser')]
+  }
   try {
     await p.precondition('ready', ready)
     await p.observe('outline-color', value, EXP)
@@ -212,4 +219,148 @@ test('CLI exit codes: 1 with the code first, 0 with the line, 2 without an argum
   assert.match(ok.stdout, /^verified in-browser: \/ — focus link/)
   const usage = spawnSync(process.execPath, [CLI], { cwd: r.root, encoding: 'utf8' })
   assert.equal(usage.status, 2)
+})
+
+const provenIn = async (baselineBrowser, candidateBrowser) => {
+  const r = makeRepo()
+  await prove(r, 'baseline', { browser: baselineBrowser })
+  r.edit()
+  await prove(r, 'candidate', { browser: candidateBrowser })
+  return r
+}
+
+const rewriteManifests = (r, change) => {
+  for (const phase of ['baseline', 'candidate']) {
+    const file = path.join(manifestDir(r.root, r.id), `${phase}.json`)
+    const manifest = JSON.parse(fs.readFileSync(file, 'utf8'))
+    change(manifest)
+    fs.writeFileSync(file, JSON.stringify(manifest))
+  }
+}
+
+test('browser: a webkit pair prints verified in-browser (webkit)', async () => {
+  const r = await provenIn('webkit', 'webkit')
+  const result = attest(r.checkPath, r.root)
+  assert.equal(result.code, 'OK')
+  assert.ok(result.line.startsWith('verified in-browser (webkit): / — focus link'), result.line)
+})
+
+test('browser: a pair with no recorded browser prints the unchanged line', async () => {
+  const r = await provenIn(undefined, undefined)
+  const result = attest(r.checkPath, r.root)
+  assert.equal(result.code, 'OK')
+  assert.ok(result.line.startsWith('verified in-browser: / — focus link'), result.line)
+})
+
+test('browser: a manifest without the browser key reads as not recorded', async () => {
+  const r = await proven()
+  rewriteManifests(r, (manifest) => delete manifest.browser)
+  const result = attest(r.checkPath, r.root)
+  assert.equal(result.code, 'OK')
+  assert.ok(result.line.startsWith('verified in-browser: / — focus link'), result.line)
+})
+
+test('browser: a webkit baseline with a firefox candidate is BROWSER_MISMATCH', async () => {
+  const r = await provenIn('webkit', 'firefox')
+  assert.deepEqual(attest(r.checkPath, r.root), { code: 'BROWSER_MISMATCH', detail: 'webkit vs firefox' })
+})
+
+test('browser: a null baseline with a webkit candidate is BROWSER_MISMATCH', async () => {
+  const r = await provenIn(undefined, 'webkit')
+  assert.deepEqual(attest(r.checkPath, r.root), { code: 'BROWSER_MISMATCH', detail: 'none vs webkit' })
+})
+
+const withPreUpgradeBaseline = async (candidateBrowser) => {
+  const r = await provenIn(undefined, candidateBrowser)
+  const file = path.join(manifestDir(r.root, r.id), 'baseline.json')
+  const { browser, ...rest } = JSON.parse(fs.readFileSync(file, 'utf8'))
+  fs.writeFileSync(file, JSON.stringify(rest))
+  return r
+}
+
+test('F003: a baseline without the browser key and a chromium candidate attest as before the upgrade', async () => {
+  const r = await withPreUpgradeBaseline('chromium')
+  const result = attest(r.checkPath, r.root)
+  assert.equal(result.code, 'OK', JSON.stringify(result))
+  assert.ok(result.line.startsWith('verified in-browser: / — focus link'), result.line)
+})
+
+test('F003: an explicit null baseline with a chromium candidate, or a keyless baseline with a webkit one, is BROWSER_MISMATCH', async () => {
+  const explicit = await provenIn(undefined, 'chromium')
+  assert.deepEqual(attest(explicit.checkPath, explicit.root), { code: 'BROWSER_MISMATCH', detail: 'none vs chromium' })
+  const keyless = await withPreUpgradeBaseline('webkit')
+  assert.deepEqual(attest(keyless.checkPath, keyless.root), { code: 'BROWSER_MISMATCH', detail: 'none vs webkit' })
+})
+
+test('F003: the BROWSER_MISMATCH next step, a baseline rerun from a base checkout, attests OK', async () => {
+  const fix = makeRepo()
+  await prove(fix, 'baseline', { browser: 'webkit' })
+  fix.edit()
+  await prove(fix, 'candidate', { browser: 'chromium' })
+  assert.equal(attest(fix.checkPath, fix.root).code, 'BROWSER_MISMATCH')
+  const base = baseCheckout(fix)
+  Object.defineProperty(globalThis, Symbol.for('prove-ui.browser'), { value: 'chromium', configurable: true })
+  try {
+    await proveBaselineIn(base, fix)
+  } finally {
+    delete globalThis[Symbol.for('prove-ui.browser')]
+  }
+  base.remove()
+  assert.equal(attest(fix.checkPath, fix.root).code, 'OK')
+})
+
+test('browser: an unsupported browser label is MANIFEST_INVALID', async () => {
+  const r = await proven()
+  rewriteManifests(r, (manifest) => { manifest.browser = 'safari' })
+  assert.equal(attest(r.checkPath, r.root).code, 'MANIFEST_INVALID')
+})
+
+test('browser: an edited check reports CRITERION_CHANGED before BROWSER_MISMATCH', async () => {
+  const r = await provenIn('webkit', 'firefox')
+  fs.appendFileSync(r.checkPath, '\n')
+  assert.equal(attest(r.checkPath, r.root).code, 'CRITERION_CHANGED')
+})
+
+const provenDeclaring = async (exportLine, recorded) => {
+  const r = makeRepo()
+  fs.writeFileSync(r.checkPath, `${exportLine}\nexport default async () => {}\n`)
+  await prove(r, 'baseline', { browser: recorded })
+  r.edit()
+  await prove(r, 'candidate', { browser: recorded })
+  return r
+}
+
+test('F001: a webkit check whose manifests record no browser is BROWSER_UNVERIFIED', async () => {
+  const r = await provenDeclaring("export const browser = 'webkit'")
+  assert.deepEqual(attest(r.checkPath, r.root), { code: 'BROWSER_UNVERIFIED', detail: 'declared webkit, recorded none' })
+})
+
+test('F001: a firefox check recorded in chromium is BROWSER_UNVERIFIED', async () => {
+  const r = await provenDeclaring('export const browser = "firefox"', 'chromium')
+  assert.deepEqual(attest(r.checkPath, r.root), { code: 'BROWSER_UNVERIFIED', detail: 'declared firefox, recorded chromium' })
+})
+
+test('F001: a computed browser export with no recorded browser is BROWSER_UNVERIFIED', async () => {
+  const r = await provenDeclaring("export const browser = ['webkit'][0]")
+  assert.deepEqual(attest(r.checkPath, r.root), { code: 'BROWSER_UNVERIFIED', detail: 'declared a non-literal export, recorded none' })
+})
+
+test('R3: an export * re-export with no recorded browser is BROWSER_UNVERIFIED', async () => {
+  const r = await provenDeclaring("export * from './engine.mjs'")
+  assert.deepEqual(attest(r.checkPath, r.root), { code: 'BROWSER_UNVERIFIED', detail: 'declared a non-literal export, recorded none' })
+})
+
+test('R4: a literal browser export outside chromium, firefox and webkit is BROWSER_INVALID', async () => {
+  const r = await provenDeclaring("export const browser = 'safari'")
+  assert.deepEqual(attest(r.checkPath, r.root), { code: 'BROWSER_INVALID', detail: 'declared safari' })
+})
+
+test('F001: a webkit check recorded in webkit attests OK', async () => {
+  const r = await provenDeclaring("export const browser = 'webkit'", 'webkit')
+  assert.equal(attest(r.checkPath, r.root).code, 'OK')
+})
+
+test('F001: a chromium export with no recorded browser still attests OK', async () => {
+  const r = await provenDeclaring("export const browser = 'chromium'")
+  assert.equal(attest(r.checkPath, r.root).code, 'OK')
 })

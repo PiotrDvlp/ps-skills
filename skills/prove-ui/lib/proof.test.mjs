@@ -6,6 +6,7 @@ import { createProof, graphqlOperations, isGraphqlOperation, manifestDir, treeFi
 import { makeRepo } from './test-repo.mjs'
 
 delete process.env.PROVE_UI_PHASE
+delete process.env.PROVE_UI_BROWSER
 delete process.env.PROVE_UI_EVIDENCE_ROOT
 
 const EXP = { baseline: 'rgba(0, 0, 0, 0)', candidate: { not: 'rgba(0, 0, 0, 0)' } }
@@ -232,4 +233,43 @@ test('graphqlOperations returns nothing for a body that is not JSON, and isGraph
   const post = request('POST', 'https://shop.test/api/graphql/', JSON.stringify({ operationName: 'MenuItemList' }))
   assert.equal(isGraphqlOperation(post, 'MenuItem'), false)
   assert.equal(isGraphqlOperation(post, 'MenuItemList'), true)
+})
+
+const HARNESS_BROWSER = Symbol.for('prove-ui.browser')
+
+test('browser: the manifest records the browser the skill harness defines', async () => {
+  const { opts, manifest } = setup()
+  Object.defineProperty(globalThis, HARNESS_BROWSER, { value: 'webkit', configurable: true })
+  try {
+    const p = createProof(opts)
+    await p.precondition('ready', true)
+    await p.observe('outline-color', 'rgba(0, 0, 0, 0)', EXP)
+    await p.finish()
+  } finally {
+    delete globalThis[HARNESS_BROWSER]
+  }
+  assert.equal(manifest().browser, 'webkit')
+})
+
+test('browser: the manifest records null without the skill harness', async () => {
+  const { opts, manifest } = setup()
+  const p = createProof(opts)
+  await p.precondition('ready', true)
+  await p.observe('outline-color', 'rgba(0, 0, 0, 0)', EXP)
+  await p.finish()
+  assert.equal(manifest().browser, null)
+})
+
+test('F002: a PROVE_UI_BROWSER inherited from the shell, without the skill harness, records null', async () => {
+  const { opts, manifest } = setup()
+  process.env.PROVE_UI_BROWSER = 'webkit'
+  try {
+    const p = createProof(opts)
+    await p.precondition('ready', true)
+    await p.observe('outline-color', 'rgba(0, 0, 0, 0)', EXP)
+    await p.finish()
+  } finally {
+    delete process.env.PROVE_UI_BROWSER
+  }
+  assert.equal(manifest().browser, null)
 })

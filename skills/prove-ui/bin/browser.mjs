@@ -57,11 +57,11 @@ const devServerTmp = (slug) => path.join('/tmp', `claude-${process.getuid()}`, `
 
 const USAGE = `usage: browser run <script.mjs> [--serve] [--timeout <seconds>]
 
-  Runs the script's default export against headless Chromium from the checkout root. The export
-  receives { page, context, shot, baseUrl }; shot(name, { fullPage }) saves <run>/<name>.png under
-  .distro/browser/: the viewport, or the whole page when fullPage is true. --serve starts
-  npm run dev on the branch's port first and always stops it. Default timeout 180 s, dev-server
-  start included.`
+  Runs the script's default export against headless Chromium, Firefox or WebKit (the check's
+  \`browser\` export) from the checkout root. The export receives { page, context, shot, baseUrl };
+  shot(name, { fullPage }) saves <run>/<name>.png under .distro/browser/: the viewport, or the
+  whole page when fullPage is true. --serve starts npm run dev on the branch's port first and
+  always stops it. Default timeout 180 s, dev-server start included.`
 
 const flagValue = (argv, name) => {
   const i = argv.indexOf(`--${name}`)
@@ -92,6 +92,72 @@ const proxyFromEnv = () => {
   if (!raw) return undefined
   const u = new URL(raw)
   return { server: `${u.protocol}//${u.host}`, ...(u.username ? { username: decodeURIComponent(u.username), password: decodeURIComponent(u.password) } : {}) }
+}
+
+/** Engines a check may name with `export const browser`; a check without the export runs 'chromium'. */
+const BROWSERS = ['chromium', 'firefox', 'webkit']
+
+/** Startup cap in ms for launch + first page + readiness probe; env PROVE_UI_START_TIMEOUT_MS overrides it (tests); a value that is not a positive finite number falls back to 30000. */
+const startTimeoutMs = () => {
+  const ms = Number(process.env.PROVE_UI_START_TIMEOUT_MS)
+  return Number.isFinite(ms) && ms > 0 ? ms : 30000
+}
+
+/** How long teardown waits for an owned launch that has not settled, and for each `context.close()`: min(10000, 2 * startTimeoutMs()) ms. */
+const graceMs = () => Math.min(10000, 2 * startTimeoutMs())
+
+/** Resolves the promise's value, or undefined when it rejects or `ms` pass first. */
+const within = (promise, ms) =>
+  new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms)
+    promise.then(resolve, () => resolve()).finally(() => clearTimeout(timer))
+  })
+
+/** The check module's `browser` export, or 'chromium' when it is undefined; throws HarnessError BROWSER_INVALID for any value outside BROWSERS. */
+const browserOf = (mod, scriptPath) => {
+  const name = mod.browser === undefined ? 'chromium' : mod.browser
+  if (!BROWSERS.includes(name)) fail('BROWSER_INVALID', `${scriptPath} exports browser ${JSON.stringify(mod.browser)}; expected one of ${BROWSERS.join(', ')}`, ["set `export const browser` to a literal 'webkit' or 'firefox', or remove it for chromium"])
+  return name
+}
+
+/**
+ * Launches `playwright[name]` with a persistent profile, takes `pages()[0] ?? newPage()` and awaits `page.evaluate(() => 1)`,
+ * all within min(startTimeoutMs(), deadline - now). Resolves { context, page }.
+ * Rejects HarnessError BROWSER_START_FAILED when launch rejects or the cap is hit first (sandbox hint for firefox and webkit),
+ * BROWSER_TIMEOUT when the run deadline is hit first. Calls `own(launchPromise)` before awaiting it, so teardown can close a late context.
+ * Playwright's own launch timeout is budget + graceMs(), a backstop only; a deadline-limited launch that times out is BROWSER_TIMEOUT.
+ */
+const startBrowser = async ({ playwright, name, profile, proxy, deadline, own }) => {
+  const cap = startTimeoutMs()
+  const left = deadline - Date.now()
+  const budget = Math.max(0, Math.min(cap, left))
+  const hint = name === 'chromium' ? 'rerun once; run the doctor preflight if it repeats' : 'WebKit and Firefox do not start inside the Claude Code sandbox; rerun this command with the sandbox off'
+  const failed = (why) => new HarnessError('BROWSER_START_FAILED', `${name} did not start: ${why}`, [hint])
+  const deadlineLimited = left <= cap
+  const timedOut = () => new HarnessError('BROWSER_TIMEOUT', `${name} did not start within the run timeout`, name === 'chromium' ? [] : [hint])
+  const launch = new Promise((resolve) => resolve(playwright[name].launchPersistentContext(profile, { headless: true, ...(name === 'chromium' ? { args: ['--single-process'] } : {}), timeout: budget + graceMs(), ...(proxy ? { proxy } : {}) })))
+  own(launch)
+  const started = (async () => {
+    const context = await launch
+    const page = context.pages()[0] ?? (await context.newPage())
+    await page.evaluate(() => 1)
+    return { context, page }
+  })()
+  let timer
+  const capped = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(deadlineLimited ? timedOut() : failed(`no page within ${cap} ms`)), budget)
+  })
+  try {
+    const mapped = started.catch((e) => {
+      if (e instanceof HarnessError) throw e
+      if (deadlineLimited && (Date.now() >= deadline || e?.name === 'TimeoutError')) throw timedOut()
+      throw failed(e?.message ?? e)
+    })
+    return await Promise.race([mapped, capped])
+  } finally {
+    clearTimeout(timer)
+    started.catch(() => {})
+  }
 }
 
 const groupAlive = (pid) => {
@@ -134,6 +200,23 @@ const serve = ({ worktree, port, log, tmpdir }) => {
   return { stop, ready }
 }
 
+/** Imports the check (its top-level code runs here, so TMPDIR must already be the run's tmp) and the runtime; validates the export and the engine executable. */
+const loadCheck = async (scriptPath, runtime) => {
+  const mod = await import(pathToFileURL(scriptPath).href)
+  if (typeof mod.default !== 'function') fail('BROWSER_SCRIPT_INVALID', `${scriptPath} has no default-exported function`)
+  const engine = browserOf(mod, scriptPath)
+  const playwright = await import(pathToFileURL(runtime).href)
+  if (engine !== 'chromium') {
+    const executable = playwright[engine].executablePath()
+    if (!fs.existsSync(executable)) {
+      fail('BROWSER_RUNTIME_MISSING', `no ${engine} executable at ${executable}`, [`node ~/.dev-browser/node_modules/playwright/cli.js install ${engine}`])
+    }
+  }
+  return { mod, engine, playwright }
+}
+
+const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP']
+
 const runCmd = async (argv) => {
   const script = argv[1]
   if (!script || script.startsWith('--')) fail('USAGE', USAGE)
@@ -147,8 +230,6 @@ const runCmd = async (argv) => {
   if (!fs.existsSync(runtime)) {
     fail('BROWSER_RUNTIME_MISSING', `no Playwright runtime at ${runtime}`, ['npm i -g dev-browser@0.2.9, then dev-browser install (see the dev-browser skill)'])
   }
-
-  const port = devServerPort(id.slug)
   const root = path.join(id.topLevel, '.distro', 'browser')
   fs.mkdirSync(root, { recursive: true })
   const run = fs.mkdtempSync(path.join(root, `run-${new Date().toISOString().replace(/[:.]/g, '-')}-`))
@@ -156,17 +237,37 @@ const runCmd = async (argv) => {
   const profile = path.join(run, 'profile')
   fs.mkdirSync(tmp)
   process.env.TMPDIR = tmp
+  let label = null
+  Object.defineProperty(globalThis, Symbol.for('prove-ui.browser'), { get: () => label })
+  const abandon = () => {
+    fs.rmSync(run, { recursive: true, force: true })
+    process.exit(130)
+  }
+  for (const signal of SIGNALS) process.on(signal, abandon)
+  const { mod, engine, playwright } = await loadCheck(scriptPath, runtime)
+    .catch((e) => {
+      fs.rmSync(run, { recursive: true, force: true })
+      throw e
+    })
+    .finally(() => {
+      for (const signal of SIGNALS) process.off(signal, abandon)
+    })
+
+  const port = devServerPort(id.slug)
   const deadline = Date.now() + timeout * 1000
 
   let server = null
   let context = null
+  let launch = null
   let settled = false
   let cleaning = null
   const cleanup = () => (cleaning ??= teardown())
   const teardown = async () => {
     settled = true
-    if (context) await context.close().catch(() => {})
+    const c = context ?? (launch ? await within(launch, graceMs()) : undefined)
+    if (!c && launch) launch.then((late) => late.close()).catch(() => {})
     context = null
+    if (c) await within(c.close(), graceMs())
     const s = server
     server = null
     try {
@@ -182,9 +283,7 @@ const runCmd = async (argv) => {
     stopping = true
     cleanup().finally(() => process.exit(130))
   }
-  process.on('SIGINT', onSignal)
-  process.on('SIGTERM', onSignal)
-  process.on('SIGHUP', onSignal)
+  for (const signal of SIGNALS) process.on(signal, onSignal)
   for (const stream of [process.stdout, process.stderr]) stream.on('error', () => {})
 
   try {
@@ -195,10 +294,10 @@ const runCmd = async (argv) => {
       server = serve({ worktree: id.topLevel, port, log: path.join(run, 'dev-server.log'), tmpdir: serverTmp })
       await server.ready(deadline)
     }
-    const { chromium } = await import(pathToFileURL(runtime).href)
-    const proxy = proxyFromEnv()
-    context = await chromium.launchPersistentContext(profile, { headless: true, args: ['--single-process'], timeout: 30000, ...(proxy ? { proxy } : {}) })
-    const page = context.pages()[0] ?? (await context.newPage())
+    const started = await startBrowser({ playwright, name: engine, profile, proxy: proxyFromEnv(), deadline, own: (p) => (launch = p) })
+    if (settled) return 130
+    context = started.context
+    const { page } = started
     const shots = []
     const shot = async (name, { fullPage = false } = {}) => {
       if (!/^[\w.-]+$/.test(name)) fail('BROWSER_SHOT_NAME', `screenshot name ${JSON.stringify(name)} must match [A-Za-z0-9_.-]+`)
@@ -207,8 +306,8 @@ const runCmd = async (argv) => {
       shots.push(p)
       return p
     }
-    const mod = await import(pathToFileURL(scriptPath).href)
-    if (typeof mod.default !== 'function') fail('BROWSER_SCRIPT_INVALID', `${scriptPath} has no default-exported function`)
+    process.env.PROVE_UI_BROWSER = engine
+    label = engine
 
     let timer
     const expired = new Promise((_, reject) => {
@@ -216,7 +315,7 @@ const runCmd = async (argv) => {
     })
     const crashed = new Promise((_, reject) => {
       context.once('close', () => {
-        if (!settled) reject(new HarnessError('BROWSER_CRASHED', 'Chromium closed while the script was running', ['a --single-process browser can crash under load; re-run once before treating it as a finding']))
+        if (!settled) reject(new HarnessError('BROWSER_CRASHED', `${engine} closed while the script was running`, [engine === 'chromium' ? 'a --single-process browser can crash under load; re-run once before treating it as a finding' : 're-run once before treating it as a finding']))
       })
     })
     const body = Promise.resolve()

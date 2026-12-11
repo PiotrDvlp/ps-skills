@@ -56,6 +56,7 @@ gitignored `.claude/` dies with the worktree (2026-10-19), so checks go in `$PRO
    }
    ```
 
+   Call `createProof` inside `default()`, never at the top level: the harness knows the engine only after it imports the check, so a top-level call records no browser.
    `${CLAUDE_SKILL_DIR}` is the directory holding this file; resolve it yourself when the variable is not substituted (Codex does not substitute it). Write the resolved absolute path into the check file.
    `id` equals the file name. Every checkout of the repo shares `checks/`, so a check
    proven on two branches at once (main and develop twins) gets one id per branch
@@ -75,7 +76,7 @@ gitignored `.claude/` dies with the worktree (2026-10-19), so checks go in `$PRO
 4. Edit the product code. Never edit the check file from here on.
 5. Run the harness with `PROVE_UI_PHASE=candidate`.
 6. From the checkout root, run `node "${CLAUDE_SKILL_DIR}/bin/attest.mjs" "$PROJECT/checks/<id>.mjs"`.
-   Paste its `verified in-browser:` line into the completion summary. Never write that
+   Paste its `verified in-browser` line into the completion summary. Never write that
    line by hand.
 
 The harness and `attest` treat the repo of the working directory as the code under proof
@@ -127,6 +128,17 @@ Code already edited, a behaviour-preserving refactor, or a route that needs logi
 manual `/dev-browser` check and write
 `browser-checked (no baseline: <reason>): <route> — <interaction> (screenshot: <path>)`.
 Never call that `verified in-browser`.
+
+## Other browsers
+
+When the ticket's bug is specific to Safari or Firefox, add `export const browser = 'webkit'`
+(or `'firefox'`) to the check as a literal, never computed.
+WebKit is Safari's engine, not the Safari app; the evidence says `webkit`.
+Run the skill's harness with the sandbox off for `webkit` and `firefox`; inside it they fail with
+`BROWSER_START_FAILED` (or `BROWSER_TIMEOUT` when the run's `--timeout` runs out first). When the adapter names a repo's own harness, it ignores the export: stop
+and report instead of running it. `attest` refuses such a pair with `BROWSER_UNVERIFIED`.
+To explore a browser-specific bug in the real browser, use a Safari or Firefox MCP server if one
+is configured; its results are `browser-checked`, never `verified in-browser`.
 
 ## Rules
 

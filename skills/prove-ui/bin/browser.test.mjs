@@ -12,42 +12,72 @@ import { makeRepo } from '../lib/test-repo.mjs'
 const CLI = fileURLToPath(new URL('./browser.mjs', import.meta.url))
 const REAL_RUNTIME = path.join(os.homedir(), '.dev-browser', 'node_modules', 'playwright', 'index.mjs')
 
+/** Per-engine behaviour comes from fake.json next to this file: launch ('reject' | 'hang'), timeoutMs, launchDelayMs, executable, pages ('none'), newPage, evaluate and close ('hang'). Like real Playwright, a hanging launch rejects with a TimeoutError after options.timeout ms (timeoutMs overrides that clock). */
 const FAKE_PLAYWRIGHT = `import fs from 'node:fs'
 import { EventEmitter } from 'node:events'
-const log = new URL('./screenshots.jsonl', import.meta.url)
-export const chromium = {
-  launchPersistentContext: async () => {
+import { fileURLToPath } from 'node:url'
+const at = (name) => new URL('./' + name, import.meta.url)
+const append = (name, entry) => fs.appendFileSync(at(name), JSON.stringify(entry) + '\\n')
+const config = (name) => (fs.existsSync(at('fake.json')) ? JSON.parse(fs.readFileSync(at('fake.json'), 'utf8'))[name] : undefined) ?? {}
+const never = () => new Promise(() => {})
+const engine = (name) => ({
+  executablePath: () => config(name).executable ?? fileURLToPath(import.meta.url),
+  launchPersistentContext: async (profile, options) => {
+    const c = config(name)
+    append('launches.jsonl', { name, args: options.args ?? [] })
+    fs.writeFileSync(at('launched'), name)
+    if (c.launch === 'reject') throw new Error('fake ' + name + ' launch failed')
+    if (c.launch === 'hang') {
+      const ms = c.timeoutMs ?? options.timeout
+      await new Promise((_, reject) => setTimeout(() => reject(Object.assign(new Error('Timeout ' + ms + 'ms exceeded.'), { name: 'TimeoutError' })), ms))
+    }
+    if (c.launchDelayMs) await new Promise((r) => setTimeout(r, c.launchDelayMs))
     const context = new EventEmitter()
     const page = {
+      evaluate: async (fn) => (c.evaluate === 'hang' ? never() : fn()),
       screenshot: async (options) => {
-        fs.appendFileSync(log, JSON.stringify(options) + '\\n')
+        append('screenshots.jsonl', options)
         fs.writeFileSync(options.path, Buffer.from([0]))
       }
     }
-    context.pages = () => [page]
-    context.newPage = async () => page
-    context.close = async () => context.emit('close')
+    context.pages = () => (c.pages === 'none' ? [] : [page])
+    context.newPage = async () => (c.newPage === 'hang' ? never() : page)
+    context.close = async () => {
+      append('closes.jsonl', { name })
+      if (c.close === 'hang') return never()
+      context.emit('close')
+    }
     return context
   }
-}
+})
+export const chromium = engine('chromium')
+export const firefox = engine('firefox')
+export const webkit = engine('webkit')
 `
 
-const tempHome = (withRuntime = true) => {
+const fakeDir = (home) => path.join(home, '.dev-browser', 'node_modules', 'playwright')
+
+const tempHome = (withRuntime = true, fake = undefined) => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'prove ui home-'))
   if (withRuntime) {
-    const dir = path.join(home, '.dev-browser', 'node_modules', 'playwright')
-    fs.mkdirSync(dir, { recursive: true })
-    fs.writeFileSync(path.join(dir, 'index.mjs'), FAKE_PLAYWRIGHT)
+    fs.mkdirSync(fakeDir(home), { recursive: true })
+    fs.writeFileSync(path.join(fakeDir(home), 'index.mjs'), FAKE_PLAYWRIGHT)
+    if (fake) fs.writeFileSync(path.join(fakeDir(home), 'fake.json'), JSON.stringify(fake))
   }
   return home
 }
 
-const recorded = (home) =>
-  fs.readFileSync(path.join(home, '.dev-browser', 'node_modules', 'playwright', 'screenshots.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l))
+const jsonl = (home, name) => {
+  const p = path.join(fakeDir(home), name)
+  return fs.existsSync(p) ? fs.readFileSync(p, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []
+}
 
-const cli = (args, { cwd, home }) =>
+const recorded = (home) => jsonl(home, 'screenshots.jsonl')
+
+const cli = (args, { cwd, home, env = {}, onChild }) =>
   new Promise((resolve) => {
-    const child = spawn(process.execPath, [CLI, ...args], { cwd, env: { ...process.env, HOME: home } })
+    const child = spawn(process.execPath, [CLI, ...args], { cwd, env: { ...process.env, HOME: home, ...env } })
+    onChild?.(child)
     let stdout = ''
     let stderr = ''
     child.stdout.on('data', (d) => (stdout += d))
@@ -150,4 +180,348 @@ test('real Chromium: viewport 800 x 600, full page 800 x 3016', { skip: !fs.exis
   }
   assert.deepEqual(size('view'), [800, 600])
   assert.deepEqual(size('full'), [800, 3016])
+})
+
+const branchPort = (root) => {
+  const branch = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim()
+  return 4100 + (parseInt(createHash('sha256').update(branch).digest('hex').slice(0, 4), 16) % 800)
+}
+
+const withDevScript = (r, dev) => {
+  fs.writeFileSync(path.join(r.root, 'package.json'), JSON.stringify({ name: 'demo', private: true, scripts: { dev } }))
+  return r
+}
+
+const LISTEN_ON_PORT = `import net from 'node:net'
+const port = Number(process.argv[process.argv.indexOf('--port') + 1])
+net.createServer((s) => s.end()).listen(port, '127.0.0.1')
+`
+
+const START_500 = { PROVE_UI_START_TIMEOUT_MS: '500' }
+
+test('browser export: a check without the export launches chromium with --single-process', async () => {
+  const r = repoWithScript('export default async () => {}\n')
+  const home = tempHome()
+  const out = await cli(['run', 'check.mjs'], { cwd: r.root, home })
+  assert.equal(out.status, 0, out.stderr)
+  const launches = jsonl(home, 'launches.jsonl')
+  assert.deepEqual(launches.map((l) => l.name), ['chromium'])
+  assert.ok(launches[0].args.includes('--single-process'))
+})
+
+test('browser export: webkit launches webkit without --single-process', async () => {
+  const r = repoWithScript("export const browser = 'webkit'\nexport default async () => {}\n")
+  const home = tempHome()
+  const out = await cli(['run', 'check.mjs'], { cwd: r.root, home })
+  assert.equal(out.status, 0, out.stderr)
+  const launches = jsonl(home, 'launches.jsonl')
+  assert.deepEqual(launches.map((l) => l.name), ['webkit'])
+  assert.ok(!launches[0].args.includes('--single-process'))
+})
+
+test('browser export: firefox launches firefox without --single-process', async () => {
+  const r = repoWithScript("export const browser = 'firefox'\nexport default async () => {}\n")
+  const home = tempHome()
+  const out = await cli(['run', 'check.mjs'], { cwd: r.root, home })
+  assert.equal(out.status, 0, out.stderr)
+  const launches = jsonl(home, 'launches.jsonl')
+  assert.deepEqual(launches.map((l) => l.name), ['firefox'])
+  assert.ok(!launches[0].args.includes('--single-process'))
+})
+
+test('browser export: the check sees PROVE_UI_BROWSER=webkit', async () => {
+  const r = makeRepo()
+  const seen = path.join(r.root, 'seen.txt')
+  fs.writeFileSync(path.join(r.root, 'check.mjs'), `import fs from 'node:fs'
+export const browser = 'webkit'
+export default async () => fs.writeFileSync(${JSON.stringify(seen)}, String(process.env.PROVE_UI_BROWSER))
+`)
+  const out = await cli(['run', 'check.mjs'], { cwd: r.root, home: tempHome() })
+  assert.equal(out.status, 0, out.stderr)
+  assert.equal(fs.readFileSync(seen, 'utf8'), 'webkit')
+})
+
+test('browser export: a check without the export sees PROVE_UI_BROWSER=chromium', async () => {
+  const r = makeRepo()
+  const seen = path.join(r.root, 'seen.txt')
+  fs.writeFileSync(path.join(r.root, 'check.mjs'), `import fs from 'node:fs'
+export default async () => fs.writeFileSync(${JSON.stringify(seen)}, String(process.env.PROVE_UI_BROWSER))
+`)
+  const out = await cli(['run', 'check.mjs'], { cwd: r.root, home: tempHome() })
+  assert.equal(out.status, 0, out.stderr)
+  assert.equal(fs.readFileSync(seen, 'utf8'), 'chromium')
+})
+
+test('F002: a check that assigns PROVE_UI_BROWSER cannot change the recorded browser', async () => {
+  const r = repoWithScript(`import { createProof } from ${JSON.stringify(new URL('../lib/proof.mjs', import.meta.url).href)}
+export default async ({ shot }) => {
+  process.env.PROVE_UI_BROWSER = 'webkit'
+  const p = createProof({ id: 'check', feature: 'f', route: '/', interaction: 'i', baseUrl: '', file: import.meta.url, shot })
+  await p.precondition('ready', true)
+  await p.observe('v', 'old', { baseline: 'old', candidate: 'new' })
+  await p.finish()
+}
+`)
+  const out = await cli(['run', 'check.mjs'], { cwd: r.root, home: tempHome(), env: { PROVE_UI_PHASE: 'baseline' } })
+  assert.equal(out.status, 0, out.stderr)
+  const manifest = JSON.parse(fs.readFileSync(path.join(r.root, '.distro', 'browser', 'prove-ui', 'check', 'baseline.json'), 'utf8'))
+  assert.equal(manifest.browser, 'chromium')
+})
+
+test('R1: a check that assigns the browser label at top level and in default() still records the harness engine', async () => {
+  const r = repoWithScript(`import { createProof } from ${JSON.stringify(new URL('../lib/proof.mjs', import.meta.url).href)}
+const label = Symbol.for('prove-ui.browser')
+try { globalThis[label] = 'webkit' } catch {}
+export default async ({ shot }) => {
+  try { globalThis[label] = 'webkit' } catch {}
+  const p = createProof({ id: 'check', feature: 'f', route: '/', interaction: 'i', baseUrl: '', file: import.meta.url, shot })
+  await p.precondition('ready', true)
+  await p.observe('v', 'old', { baseline: 'old', candidate: 'new' })
+  await p.finish()
+}
+`)
+  const out = await cli(['run', 'check.mjs'], { cwd: r.root, home: tempHome(), env: { PROVE_UI_PHASE: 'baseline' } })
+  assert.equal(out.status, 0, out.stderr)
+  const manifest = JSON.parse(fs.readFileSync(path.join(r.root, '.distro', 'browser', 'prove-ui', 'check', 'baseline.json'), 'utf8'))
+  assert.equal(manifest.browser, 'chromium')
+})
+
+test('R2: a signal while the check top-level code awaits exits 130 and leaves no run dir', async () => {
+  for (const signal of ['SIGTERM', 'SIGINT']) {
+    const r = makeRepo()
+    const loading = path.join(r.root, 'loading')
+    fs.writeFileSync(path.join(r.root, 'check.mjs'), `import fs from 'node:fs'
+fs.writeFileSync(${JSON.stringify(loading)}, '')
+await new Promise(() => setInterval(() => {}, 1000))
+export default async () => {}
+`)
+    const out = await cli(['run', 'check.mjs'], {
+      cwd: r.root,
+      home: tempHome(),
+      onChild: (child) => {
+        const poll = setInterval(() => {
+          if (!fs.existsSync(loading)) return
+          clearInterval(poll)
+          child.kill(signal)
+        }, 10)
+        child.once('close', () => clearInterval(poll))
+      }
+    })
+    assert.equal(out.status, 130, `${signal}: ${out.stderr}`)
+    const runs = path.join(r.root, '.distro', 'browser')
+    assert.deepEqual(fs.existsSync(runs) ? fs.readdirSync(runs) : [], [], `${signal} left a run dir`)
+  }
+})
+
+test('F004: top-level temp files of a check stay in the run tmp and are removed, on success, BROWSER_INVALID and BROWSER_RUNTIME_MISSING', async () => {
+  const cases = [['', null, undefined], ["export const browser = 'safari'\n", 'BROWSER_INVALID', undefined], ["export const browser = 'webkit'\n", 'BROWSER_RUNTIME_MISSING', { webkit: { executable: '/nonexistent/webkit' } }]]
+  for (const [exportLine, code, fake] of cases) {
+    const outer = fs.mkdtempSync(path.join(os.tmpdir(), 'prove ui outer-'))
+    const r = repoWithScript(`import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+fs.writeFileSync(path.join(os.tmpdir(), 'top-level.txt'), 'x')
+${exportLine}export default async () => {}
+`)
+    const out = await cli(['run', 'check.mjs'], { cwd: r.root, home: tempHome(true, fake), env: { TMPDIR: outer } })
+    assert.equal(out.status, code ? 1 : 0, out.stderr)
+    if (code) assert.match(out.stderr, new RegExp(`code: ${code}`))
+    assert.deepEqual(fs.readdirSync(outer), [], 'the check wrote into the caller TMPDIR')
+    const runs = path.join(r.root, '.distro', 'browser')
+    const leftovers = fs.existsSync(runs) ? fs.readdirSync(runs).filter((d) => fs.existsSync(path.join(runs, d, 'tmp'))) : []
+    assert.deepEqual(leftovers, [], 'a run tmp folder survived')
+  }
+})
+
+test("browser export: 'safari' is BROWSER_INVALID before the dev server starts", async () => {
+  const r = withDevScript(repoWithScript("export const browser = 'safari'\nexport default async () => {}\n"), 'touch served')
+  const out = await cli(['run', 'check.mjs', '--serve'], { cwd: r.root, home: tempHome() })
+  assert.equal(out.status, 1)
+  assert.match(out.stderr, /code: BROWSER_INVALID/)
+  assert.ok(!fs.existsSync(path.join(r.root, 'served')), 'the dev server ran')
+})
+
+test('browser export: null is BROWSER_INVALID, not chromium', async () => {
+  const r = repoWithScript('export const browser = null\nexport default async () => {}\n')
+  const home = tempHome()
+  const out = await cli(['run', 'check.mjs'], { cwd: r.root, home })
+  assert.equal(out.status, 1)
+  assert.match(out.stderr, /code: BROWSER_INVALID/)
+  assert.deepEqual(jsonl(home, 'launches.jsonl'), [])
+})
+
+test('browser export: BROWSER_CRASHED names webkit without the single-process hint', async () => {
+  const r = repoWithScript("export const browser = 'webkit'\nexport default async ({ context }) => { context.emit('close'); await new Promise((r) => setTimeout(r, 2000)) }\n")
+  const out = await cli(['run', 'check.mjs'], { cwd: r.root, home: tempHome() })
+  assert.equal(out.status, 1)
+  assert.match(out.stderr, /code: BROWSER_CRASHED/)
+  assert.match(out.stderr, /^error: .*webkit/im)
+  assert.doesNotMatch(out.stderr, /help\[\d+\]:.*--single-process/)
+})
+
+test('browser start: a missing webkit executable is BROWSER_RUNTIME_MISSING', async () => {
+  const r = repoWithScript("export const browser = 'webkit'\nexport default async () => {}\n")
+  const home = tempHome(true, { webkit: { executable: path.join(os.tmpdir(), 'no-such-webkit', 'pw_run.sh') } })
+  const out = await cli(['run', 'check.mjs'], { cwd: r.root, home })
+  assert.equal(out.status, 1)
+  assert.match(out.stderr, /code: BROWSER_RUNTIME_MISSING/)
+  assert.match(out.stderr, /cli\.js install webkit/)
+  assert.deepEqual(jsonl(home, 'launches.jsonl'), [])
+})
+
+test('browser start: a missing chromium executablePath does not block a chromium check', async () => {
+  const r = repoWithScript('export default async () => {}\n')
+  const home = tempHome(true, { chromium: { executable: path.join(os.tmpdir(), 'no-such-chromium', 'chrome') } })
+  const out = await cli(['run', 'check.mjs'], { cwd: r.root, home })
+  assert.equal(out.status, 0, out.stderr)
+  assert.equal(jsonl(home, 'launches.jsonl').length, 1)
+  assert.equal(jsonl(home, 'launches.jsonl')[0].name, 'chromium')
+})
+
+test('browser start: a launch that rejects is BROWSER_START_FAILED with the sandbox hint', async () => {
+  const r = repoWithScript("export const browser = 'webkit'\nexport default async () => {}\n")
+  const out = await cli(['run', 'check.mjs'], { cwd: r.root, home: tempHome(true, { webkit: { launch: 'reject' } }) })
+  assert.equal(out.status, 1)
+  assert.match(out.stderr, /code: BROWSER_START_FAILED/)
+  assert.match(out.stderr, /help\[\d+\]: .*rerun this command with the sandbox off/)
+})
+
+test('browser start: a newPage that never resolves is BROWSER_START_FAILED', async () => {
+  const r = repoWithScript('export default async () => {}\n')
+  const out = await cli(['run', 'check.mjs'], { cwd: r.root, home: tempHome(true, { chromium: { pages: 'none', newPage: 'hang' } }), env: START_500 })
+  assert.equal(out.status, 1)
+  assert.match(out.stderr, /code: BROWSER_START_FAILED/)
+})
+
+test('browser start: an existing page whose evaluate never resolves is BROWSER_START_FAILED', async () => {
+  const r = repoWithScript('export default async () => {}\n')
+  const out = await cli(['run', 'check.mjs'], { cwd: r.root, home: tempHome(true, { chromium: { evaluate: 'hang' } }), env: START_500 })
+  assert.equal(out.status, 1)
+  assert.match(out.stderr, /code: BROWSER_START_FAILED/)
+})
+
+test('browser start: a launch that resolves after the budget is closed by teardown', async () => {
+  const r = repoWithScript('export default async () => {}\n')
+  const home = tempHome(true, { chromium: { launchDelayMs: 700 } })
+  const out = await cli(['run', 'check.mjs'], { cwd: r.root, home, env: START_500 })
+  assert.equal(out.status, 1)
+  assert.match(out.stderr, /code: BROWSER_START_FAILED/)
+  assert.deepEqual(jsonl(home, 'closes.jsonl'), [{ name: 'chromium' }])
+})
+
+test('browser start: an invalid PROVE_UI_START_TIMEOUT_MS falls back to the default', async () => {
+  const r = repoWithScript("export const browser = 'webkit'\nexport default async () => {}\n")
+  const home = tempHome(true, { webkit: { launchDelayMs: 300 } })
+  const out = await cli(['run', 'check.mjs'], { cwd: r.root, home, env: { PROVE_UI_START_TIMEOUT_MS: 'abc' } })
+  assert.equal(out.status, 0, out.stderr)
+})
+
+test('browser start: a launch that never settles still lets the CLI exit', async () => {
+  const r = repoWithScript('export default async () => {}\n')
+  const started = Date.now()
+  const out = await cli(['run', 'check.mjs'], { cwd: r.root, home: tempHome(true, { chromium: { launch: 'hang' } }), env: START_500 })
+  assert.ok(Date.now() - started < 5000, `took ${Date.now() - started} ms`)
+  assert.equal(out.status, 1)
+  assert.match(out.stderr, /code: BROWSER_START_FAILED/)
+})
+
+test('browser start: a close that hangs still lets the CLI exit and stops the dev server', async () => {
+  const r = withDevScript(repoWithScript("export const browser = 'webkit'\nexport default async () => {}\n"), 'node server.mjs')
+  fs.writeFileSync(path.join(r.root, 'server.mjs'), LISTEN_ON_PORT)
+  const port = branchPort(r.root)
+  const home = tempHome(true, { webkit: { evaluate: 'hang', close: 'hang' } })
+  const started = Date.now()
+  const out = await cli(['run', 'check.mjs', '--serve'], { cwd: r.root, home, env: START_500 })
+  assert.ok(Date.now() - started < 10000, `took ${Date.now() - started} ms`)
+  assert.equal(out.status, 1)
+  assert.match(out.stderr, /code: BROWSER_START_FAILED/)
+  assert.deepEqual(jsonl(home, 'closes.jsonl'), [{ name: 'webkit' }])
+  assert.equal(await new Promise((resolve) => {
+    const s = net.connect(port, '127.0.0.1')
+    s.once('connect', () => (s.destroy(), resolve(true)))
+    s.once('error', () => resolve(false))
+  }), false, `port ${port} still accepts connections`)
+})
+
+test('browser start: SIGTERM during launch closes the late context once and skips the check', async () => {
+  const r = makeRepo()
+  const ran = path.join(r.root, 'ran.txt')
+  fs.writeFileSync(path.join(r.root, 'check.mjs'), `import fs from 'node:fs'\nexport default async () => fs.writeFileSync(${JSON.stringify(ran)}, 'ran')\n`)
+  const home = tempHome(true, { chromium: { launchDelayMs: 700 } })
+  const launched = path.join(fakeDir(home), 'launched')
+  const out = await cli(['run', 'check.mjs'], {
+    cwd: r.root,
+    home,
+    onChild: (child) => {
+      const poll = setInterval(() => {
+        if (!fs.existsSync(launched)) return
+        clearInterval(poll)
+        child.kill('SIGTERM')
+      }, 10)
+      child.once('close', () => clearInterval(poll))
+    }
+  })
+  assert.equal(out.status, 130, out.stderr)
+  assert.equal(jsonl(home, 'closes.jsonl').length, 1)
+  assert.ok(!fs.existsSync(ran), 'the check ran')
+})
+
+test('browser start: the run deadline beats the start budget as BROWSER_TIMEOUT', async () => {
+  const r = repoWithScript('export default async () => {}\n')
+  const out = await cli(['run', 'check.mjs', '--timeout', '1'], { cwd: r.root, home: tempHome(true, { chromium: { launch: 'hang' } }), env: { PROVE_UI_START_TIMEOUT_MS: '2000' } })
+  assert.equal(out.status, 1)
+  assert.match(out.stderr, /code: BROWSER_TIMEOUT/)
+  assert.doesNotMatch(out.stderr, /BROWSER_START_FAILED/)
+})
+
+test("browser start: a deadline-limited launch that times out on Playwright's own clock is BROWSER_TIMEOUT", async () => {
+  const r = repoWithScript("export const browser = 'webkit'\nexport default async () => {}\n")
+  const out = await cli(['run', 'check.mjs', '--timeout', '1'], { cwd: r.root, home: tempHome(true, { webkit: { launch: 'hang', timeoutMs: 300 } }), env: { PROVE_UI_START_TIMEOUT_MS: '2000' } })
+  assert.equal(out.status, 1)
+  assert.match(out.stderr, /code: BROWSER_TIMEOUT/)
+  assert.match(out.stderr, /help\[\d+\]: .*rerun this command with the sandbox off/)
+})
+
+test('browser start: a webkit start that hits the run deadline keeps the sandbox hint', async () => {
+  const r = repoWithScript("export const browser = 'webkit'\nexport default async () => {}\n")
+  const out = await cli(['run', 'check.mjs', '--timeout', '1'], { cwd: r.root, home: tempHome(true, { webkit: { launch: 'hang' } }), env: { PROVE_UI_START_TIMEOUT_MS: '2000' } })
+  assert.equal(out.status, 1)
+  assert.match(out.stderr, /code: BROWSER_TIMEOUT/)
+  assert.match(out.stderr, /help\[\d+\]: .*rerun this command with the sandbox off/)
+})
+
+const ENGINES_SKIP = process.env.PROVE_UI_TEST_ENGINES !== '1' ? 'set PROVE_UI_TEST_ENGINES=1 (sandbox off) to run real WebKit and Firefox' : !fs.existsSync(REAL_RUNTIME) && `no Playwright runtime at ${REAL_RUNTIME}`
+
+const realEngine = async (name) => {
+  const r = makeRepo()
+  const result = path.join(r.root, 'result.json')
+  fs.writeFileSync(path.join(r.root, 'check.mjs'), `import fs from 'node:fs'
+export const browser = '${name}'
+export default async ({ page, shot }) => {
+  await page.setViewportSize({ width: 800, height: 600 })
+  await page.setContent('<div id="box" style="width:123px;color:rgb(255, 0, 0)">box</div>')
+  const userAgent = await page.evaluate(() => navigator.userAgent)
+  const style = await page.$eval('#box', (el) => ({ width: getComputedStyle(el).width, color: getComputedStyle(el).color }))
+  fs.writeFileSync(${JSON.stringify(result)}, JSON.stringify({ userAgent, style }))
+  await shot('view')
+}
+`)
+  const out = await cli(['run', 'check.mjs', '--timeout', '60'], { cwd: r.root, home: os.homedir() })
+  assert.equal(out.status, 0, out.stderr)
+  const rel = out.stdout.match(/^shot: (.+\/view\.png)$/m)[1]
+  const png = fs.readFileSync(path.join(r.root, rel))
+  assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [800, 600])
+  const { userAgent, style } = JSON.parse(fs.readFileSync(result, 'utf8'))
+  assert.deepEqual(style, { width: '123px', color: 'rgb(255, 0, 0)' })
+  return userAgent
+}
+
+test('real WebKit: computed style and an 800 x 600 screenshot', { skip: ENGINES_SKIP }, async () => {
+  const userAgent = await realEngine('webkit')
+  assert.match(userAgent, /Safari\//)
+  assert.doesNotMatch(userAgent, /Chrome\//)
+})
+
+test('real Firefox: computed style and an 800 x 600 screenshot', { skip: ENGINES_SKIP }, async () => {
+  assert.match(await realEngine('firefox'), /Firefox\//)
 })
