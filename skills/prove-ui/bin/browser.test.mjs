@@ -324,7 +324,8 @@ const runDirs = (r) => {
 for (const [name, body, location] of [
   ['a syntax error', 'export default async () => { const = 1 }\n', null],
   ['a missing import', "import './nope.mjs'\nexport default async () => {}\n", null],
-  ['a top-level throw', "const x = 1\nif (x) throw new Error('top boom')\nexport default async () => {}\n", /could not be loaded: top boom \(at [^)]*\/check\.mjs:2:\d+\)$/m]
+  ['a top-level throw', "const x = 1\nif (x) throw new Error('top boom')\nexport default async () => {}\n", /could not be loaded: top boom \(at [^)]*\/check\.mjs:2:\d+\)$/m],
+  ['a rejected top-level await', "import fs from 'node:fs'\nawait fs.promises.readFile('/prove-ui-no-such-file')\nexport default async () => {}\n", /could not be loaded: ENOENT.* \(at \/[^)]*\/check\.mjs:2:\d+\)$/m]
 ]) {
   test(`F014: a check with ${name} is BROWSER_SCRIPT_FAILED and leaves no run dir`, async () => {
     const r = repoWithScript(body)
@@ -335,6 +336,7 @@ for (const [name, body, location] of [
     assert.match(out.stderr, /^error: check\.mjs could not be loaded: \S/m)
     if (location) assert.match(out.stderr, location)
     else assert.doesNotMatch(out.stderr, /could not be loaded: .*\(at /)
+    if (name === 'a syntax error') assert.match(out.stderr, /node --check "[^"]*\/check\.mjs" shows the line/)
     assert.deepEqual(runDirs(r), [])
     assert.deepEqual(jsonl(home, 'launches.jsonl'), [])
   })
@@ -554,6 +556,23 @@ fs.writeFileSync('.distro/server-closed', '')
 setInterval(() => {}, 1000)
 `
 
+/** A child process listens on --port and exits without close(), as a crash does; the parent stays alive and marks .distro/server-crashed. */
+const CHILD_LISTENS_THEN_DIES = `import { spawn } from 'node:child_process'
+import fs from 'node:fs'
+const port = Number(process.argv[process.argv.indexOf('--port') + 1])
+const child = spawn(process.execPath, ['-e', 'require("node:net").createServer().listen(' + port + ', "127.0.0.1", () => process.exit(0))'], { stdio: 'inherit' })
+child.on('exit', () => fs.writeFileSync('.distro/server-crashed', ''))
+setInterval(() => {}, 1000)
+`
+
+/** Binds --port with no host (bound at once), then blocks its event loop for 1500 ms before 'listening' can fire. */
+const BUSY_AFTER_BIND = `import net from 'node:net'
+const port = Number(process.argv[process.argv.indexOf('--port') + 1])
+net.createServer((c) => c.on('error', () => {}).end(process.cwd())).listen(port)
+const end = Date.now() + 1500
+while (Date.now() < end) {}
+`
+
 const WHOSE_SERVER = (holdMs) => `import net from 'node:net'
 export default async ({ baseUrl }) => {
   const who = await new Promise((resolve, reject) => {
@@ -658,6 +677,22 @@ test('F012: a dev server that listened on the port and closed it does not own th
   assert.equal(out.status, 1)
   assert.match(out.stderr, /code: BROWSER_PORT_BUSY/)
   assert.match(out.stderr, /it closed every socket it listened on/)
+})
+
+test('F012: a dev-server process that listened and died without close() does not own the port another server then takes', async (t) => {
+  const r = servingRepo(0, 0, CHILD_LISTENS_THEN_DIES)
+  const port = branchPort(r.root)
+  const foreign = foreignServer(t)
+  const out = await serveRun(r, { onChild: takePortAfter(r, 'server-crashed', foreign, port) })
+  foreign.assertListened(port)
+  assert.doesNotMatch(out.stderr, /drove the server of/)
+  assert.equal(out.status, 1)
+  assert.match(out.stderr, /code: BROWSER_PORT_BUSY/)
+})
+
+test('F012: a dev server whose event loop is busy for 1.5 s after it binds the port is still this run\'s server', async () => {
+  const out = await serveRun(servingRepo(0, 0, BUSY_AFTER_BIND))
+  assert.equal(out.status, 0, out.stderr)
 })
 
 test('F012: a single --serve run drives its own server and releases the port lock', async () => {

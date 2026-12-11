@@ -203,11 +203,13 @@ const claimPort = (port) => {
 /** Bind addresses that answer on 127.0.0.1; `::` assumes the default dual-stack socket, and `::1` answers only over IPv6. */
 const IPV4_LOOPBACK_BINDS = ['127.0.0.1', '0.0.0.0', '::', '::ffff:127.0.0.1']
 
+const STRANGER_MS = 5000
+
 const serve = ({ worktree, port, log, tmpdir }) => {
   const out = fs.openSync(log, 'a')
   const listenLog = path.join(path.dirname(log), 'dev-listen.log')
   const child = spawn('npm', ['run', 'dev', '--', '--host', '127.0.0.1', '--port', String(port)], { cwd: worktree, detached: true, stdio: ['ignore', out, out], env: { ...process.env, NODE_USE_ENV_PROXY: process.env.NODE_USE_ENV_PROXY ?? '1', TMPDIR: tmpdir, NITRO_NO_UNIX_SOCKET: '1', NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} ${PRELOADS}`.trim(), BROWSER_PROXY_LOG: path.join(path.dirname(log), 'dev-proxy.log'), BROWSER_LISTEN_LOG: listenLog } })
-  /** `<address> <port>` of each socket whose last record is a listen, not a close; `any` is false when nothing was recorded. */
+  /** `<address> <port>` of each socket whose last record is a listen, not a close, by a process still alive; `any` is false when nothing was recorded. */
   const listening = () => {
     let lines = []
     try {
@@ -215,10 +217,10 @@ const serve = ({ worktree, port, log, tmpdir }) => {
     } catch {}
     const last = new Map()
     for (const line of lines) {
-      const [event, ...socket] = line.split(' ')
-      last.set(socket.join(' '), event)
+      const [event, address, port, pid] = line.split(' ')
+      last.set(`${address} ${port}`, { event, pid: Number(pid) })
     }
-    return { any: lines.length > 0, held: [...last].filter(([, event]) => event === 'listen').map(([socket]) => socket) }
+    return { any: lines.length > 0, held: [...last].filter(([, r]) => r.event === 'listen' && alive(r.pid)).map(([socket]) => socket) }
   }
   let exited = null
   child.on('exit', (code, signal) => {
@@ -238,18 +240,23 @@ const serve = ({ worktree, port, log, tmpdir }) => {
     }
     fail('BROWSER_SERVER_LEFT_RUNNING', `the dev server's process group ${child.pid} survived SIGKILL`, [`log: ${log}`])
   }
-  /** Resolves once port answers and this run's server holds a socket that answers on 127.0.0.1:port; a port that answers without one on two polls in a row is BROWSER_PORT_BUSY. */
+  /**
+   * Resolves once port answers and this run's server holds a socket that answers on 127.0.0.1:port. A port that keeps
+   * answering without one for STRANGER_MS is BROWSER_PORT_BUSY: a server records its socket only once its event loop
+   * runs again after the bind, which a busy start can delay.
+   */
   const ready = async (deadline) => {
-    let stranger = false
+    let strangerSince = null
     for (;;) {
       const open = await portOpen(port)
       const { any, held } = listening()
       if (open && IPV4_LOOPBACK_BINDS.some((a) => held.includes(`${a} ${port}`))) return
-      if (open && stranger) {
-        const why = !any ? 'its Node processes recorded no listening socket: the dev script replaces NODE_OPTIONS, or the server is not a Node process' : held.length === 0 ? 'it closed every socket it listened on' : `it listens on ${held.join(', ')} instead`
+      if (!open) strangerSince = null
+      else strangerSince ??= Date.now()
+      if (open && Date.now() - strangerSince >= STRANGER_MS) {
+        const why = !any ? 'its Node processes recorded no listening socket: the dev script replaces NODE_OPTIONS, or the server is not a Node process' : held.length === 0 ? 'it closed every socket it listened on, or the process that held it exited' : `it listens on ${held.join(', ')} instead`
         fail('BROWSER_PORT_BUSY', `port ${port} answers, but this run's dev server did not bind it (${why})`, ['another server took the port while this one started: run the doctor preflight, and rerun once the port is free', 'if the dev server never binds 127.0.0.1, 0.0.0.0 or :: on --port itself, --serve cannot prove it: stop and report', `log: ${log}`])
       }
-      stranger = open
       if (exited !== null && !open) fail('BROWSER_SERVER_FAILED', `npm run dev exited (${exited}) before port ${port} opened`, [`log: ${log}`])
       if (Date.now() > deadline) fail('BROWSER_TIMEOUT', `the dev server did not open port ${port} within the timeout`, [`log: ${log}`])
       await sleep(500)
@@ -261,7 +268,7 @@ const serve = ({ worktree, port, log, tmpdir }) => {
 /** " (at file:line:col)" for the error's first stack frame in the check file, else its first frame outside node internals; '' when there is none. */
 const frameIn = (e, scriptPath) => {
   const frames = String(e?.stack ?? '').split('\n').flatMap((line) => {
-    const m = /^\s+at (?:.*\()?(.+?):(\d+):(\d+)\)?$/.exec(line)
+    const m = /^\s+at (?:async )?(?:.*\()?(.+?):(\d+):(\d+)\)?$/.exec(line)
     if (!m) return []
     let file = m[1]
     try {
@@ -275,7 +282,10 @@ const frameIn = (e, scriptPath) => {
 
 /** Imports the check (its top-level code runs here, so TMPDIR must already be the run's tmp), calls onCheckLoaded, then imports the runtime; validates the export and the engine executable. */
 const loadCheck = async (scriptPath, runtime, onCheckLoaded) => {
-  const mod = await import(pathToFileURL(scriptPath).href).catch((e) => fail('BROWSER_SCRIPT_FAILED', `${path.basename(scriptPath)} could not be loaded: ${e?.message ?? e}${frameIn(e, scriptPath)}`))
+  const mod = await import(pathToFileURL(scriptPath).href).catch((e) => {
+    const at = frameIn(e, scriptPath)
+    fail('BROWSER_SCRIPT_FAILED', `${path.basename(scriptPath)} could not be loaded: ${e?.message ?? e}${at}`, e instanceof SyntaxError && !at ? [`node --check ${JSON.stringify(scriptPath)} shows the line`] : [])
+  })
   onCheckLoaded()
   if (typeof mod.default !== 'function') fail('BROWSER_SCRIPT_INVALID', `${scriptPath} has no default-exported function`)
   const engine = browserOf(mod, scriptPath)
