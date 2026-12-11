@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
+import { criteriaChanged } from '../lib/criteria.mjs'
 import { manifestDir, repoRoot, sha256, treeFingerprint } from '../lib/proof.mjs'
 
 const FAILED_OUTCOMES = ['PRECONDITION_UNMET', 'BEHAVIOR_MISMATCH']
@@ -33,6 +34,7 @@ const sameBranch = (a, b) => {
 const isValid = (manifest, phase) =>
   manifest !== null && typeof manifest === 'object' && manifest.phase === phase &&
   [manifest.outcome, manifest.criterionSha256, manifest.route, manifest.interaction].every(isString) &&
+  Array.isArray(manifest.observations) &&
   BROWSERS.includes(manifest.browser ?? null) && (manifest.branch === undefined || manifest.branch === null || isString(manifest.branch)) &&
   manifest.tree !== null && typeof manifest.tree === 'object' && ['head', 'diff', 'untracked'].every((key) => isString(manifest.tree[key]))
 
@@ -41,9 +43,9 @@ const readManifest = (dir, phase) => {
   if (!fs.existsSync(file)) return null
   try {
     const manifest = JSON.parse(fs.readFileSync(file, 'utf8'))
-    return isValid(manifest, phase) ? manifest : { invalid: true }
+    return isValid(manifest, phase) ? manifest : { invalid: true, phase }
   } catch {
-    return { invalid: true }
+    return { invalid: true, phase }
   }
 }
 
@@ -79,12 +81,14 @@ export const attest = (checkPath, cwd = process.cwd()) => {
   const candidate = readManifest(dir, 'candidate')
   if (!candidate) return { code: 'CANDIDATE_MISSING' }
   for (const manifest of [baseline, candidate]) {
-    if (manifest.invalid) return { code: 'MANIFEST_INVALID' }
+    if (manifest.invalid) return { code: 'MANIFEST_INVALID', detail: manifest.phase }
     if (FAILED_OUTCOMES.includes(manifest.outcome)) return { code: manifest.outcome, detail: manifest.phase }
     if (manifest.outcome !== 'OBSERVED') return { code: 'MANIFEST_INVALID', detail: manifest.phase }
   }
   const current = sha256(fs.readFileSync(check))
   if (baseline.criterionSha256 !== current || candidate.criterionSha256 !== current) return { code: 'CRITERION_CHANGED' }
+  const changed = criteriaChanged(baseline, candidate)
+  if (changed) return changed
   const browser = baseline.browser ?? null
   // A baseline without the key predates the field; the skill harness then always ran chromium.
   const preUpgrade = !('browser' in baseline) && candidate.browser === 'chromium'
