@@ -112,7 +112,7 @@ const within = (promise, ms) =>
 
 /** The check module's `browser` export, or 'chromium' when it is undefined; throws HarnessError BROWSER_INVALID for any value outside BROWSERS. */
 const browserOf = (mod, scriptPath) => {
-  const name = mod.browser ?? 'chromium'
+  const name = mod.browser === undefined ? 'chromium' : mod.browser
   if (!BROWSERS.includes(name)) fail('BROWSER_INVALID', `${scriptPath} exports browser ${JSON.stringify(mod.browser)}; expected one of ${BROWSERS.join(', ')}`, ["set `export const browser` to a literal 'webkit' or 'firefox', or remove it for chromium"])
   return name
 }
@@ -122,6 +122,7 @@ const browserOf = (mod, scriptPath) => {
  * all within min(startTimeoutMs(), deadline - now). Resolves { context, page }.
  * Rejects HarnessError BROWSER_START_FAILED when launch rejects or the cap is hit first (sandbox hint for firefox and webkit),
  * BROWSER_TIMEOUT when the run deadline is hit first. Calls `own(launchPromise)` before awaiting it, so teardown can close a late context.
+ * Playwright's own launch timeout is budget + graceMs(), a backstop only; a deadline-limited launch that times out is BROWSER_TIMEOUT.
  */
 const startBrowser = async ({ playwright, name, profile, proxy, deadline, own }) => {
   const cap = startTimeoutMs()
@@ -129,7 +130,9 @@ const startBrowser = async ({ playwright, name, profile, proxy, deadline, own })
   const budget = Math.max(0, Math.min(cap, left))
   const hint = name === 'chromium' ? 'rerun once; run the doctor preflight if it repeats' : 'WebKit and Firefox do not start inside the Claude Code sandbox; rerun this command with the sandbox off'
   const failed = (why) => new HarnessError('BROWSER_START_FAILED', `${name} did not start: ${why}`, [hint])
-  const launch = new Promise((resolve) => resolve(playwright[name].launchPersistentContext(profile, { headless: true, ...(name === 'chromium' ? { args: ['--single-process'] } : {}), timeout: Math.max(1, budget), ...(proxy ? { proxy } : {}) })))
+  const deadlineLimited = left <= cap
+  const timedOut = () => new HarnessError('BROWSER_TIMEOUT', `${name} did not start within the run timeout`)
+  const launch = new Promise((resolve) => resolve(playwright[name].launchPersistentContext(profile, { headless: true, ...(name === 'chromium' ? { args: ['--single-process'] } : {}), timeout: budget + graceMs(), ...(proxy ? { proxy } : {}) })))
   own(launch)
   const started = (async () => {
     const context = await launch
@@ -139,10 +142,15 @@ const startBrowser = async ({ playwright, name, profile, proxy, deadline, own })
   })()
   let timer
   const capped = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(left <= cap ? new HarnessError('BROWSER_TIMEOUT', `${name} did not start within the run timeout`) : failed(`no page within ${cap} ms`)), budget)
+    timer = setTimeout(() => reject(deadlineLimited ? timedOut() : failed(`no page within ${cap} ms`)), budget)
   })
   try {
-    return await Promise.race([started.catch((e) => Promise.reject(e instanceof HarnessError ? e : failed(e?.message ?? e))), capped])
+    const mapped = started.catch((e) => {
+      if (e instanceof HarnessError) throw e
+      if (deadlineLimited && (Date.now() >= deadline || e?.name === 'TimeoutError')) throw timedOut()
+      throw failed(e?.message ?? e)
+    })
+    return await Promise.race([mapped, capped])
   } finally {
     clearTimeout(timer)
     started.catch(() => {})

@@ -12,7 +12,7 @@ import { makeRepo } from '../lib/test-repo.mjs'
 const CLI = fileURLToPath(new URL('./browser.mjs', import.meta.url))
 const REAL_RUNTIME = path.join(os.homedir(), '.dev-browser', 'node_modules', 'playwright', 'index.mjs')
 
-/** Per-engine behaviour comes from fake.json next to this file: launch ('reject' | 'hang'), launchDelayMs, executable, pages ('none'), newPage, evaluate and close ('hang'). */
+/** Per-engine behaviour comes from fake.json next to this file: launch ('reject' | 'hang'), timeoutMs, launchDelayMs, executable, pages ('none'), newPage, evaluate and close ('hang'). Like real Playwright, a hanging launch rejects with a TimeoutError after options.timeout ms (timeoutMs overrides that clock). */
 const FAKE_PLAYWRIGHT = `import fs from 'node:fs'
 import { EventEmitter } from 'node:events'
 import { fileURLToPath } from 'node:url'
@@ -27,7 +27,10 @@ const engine = (name) => ({
     append('launches.jsonl', { name, args: options.args ?? [] })
     fs.writeFileSync(at('launched'), name)
     if (c.launch === 'reject') throw new Error('fake ' + name + ' launch failed')
-    if (c.launch === 'hang') await never()
+    if (c.launch === 'hang') {
+      const ms = c.timeoutMs ?? options.timeout
+      await new Promise((_, reject) => setTimeout(() => reject(Object.assign(new Error('Timeout ' + ms + 'ms exceeded.'), { name: 'TimeoutError' })), ms))
+    }
     if (c.launchDelayMs) await new Promise((r) => setTimeout(r, c.launchDelayMs))
     const context = new EventEmitter()
     const page = {
@@ -246,6 +249,15 @@ test("browser export: 'safari' is BROWSER_INVALID before the dev server starts",
   assert.ok(!fs.existsSync(path.join(r.root, 'served')), 'the dev server ran')
 })
 
+test('browser export: null is BROWSER_INVALID, not chromium', async () => {
+  const r = repoWithScript('export const browser = null\nexport default async () => {}\n')
+  const home = tempHome()
+  const out = await cli(['run', 'check.mjs'], { cwd: r.root, home })
+  assert.equal(out.status, 1)
+  assert.match(out.stderr, /code: BROWSER_INVALID/)
+  assert.deepEqual(jsonl(home, 'launches.jsonl'), [])
+})
+
 test('browser export: BROWSER_CRASHED names webkit without the single-process hint', async () => {
   const r = repoWithScript("export const browser = 'webkit'\nexport default async ({ context }) => { context.emit('close'); await new Promise((r) => setTimeout(r, 2000)) }\n")
   const out = await cli(['run', 'check.mjs'], { cwd: r.root, home: tempHome() })
@@ -348,10 +360,18 @@ test('browser start: SIGTERM during launch closes the late context once and skip
 
 test('browser start: the run deadline beats the start budget as BROWSER_TIMEOUT', async () => {
   const r = repoWithScript('export default async () => {}\n')
-  const out = await cli(['run', 'check.mjs', '--timeout', '1'], { cwd: r.root, home: tempHome(true, { chromium: { launch: 'hang' } }), env: { PROVE_UI_START_TIMEOUT_MS: '5000' } })
+  const out = await cli(['run', 'check.mjs', '--timeout', '1'], { cwd: r.root, home: tempHome(true, { chromium: { launch: 'hang' } }), env: { PROVE_UI_START_TIMEOUT_MS: '2000' } })
   assert.equal(out.status, 1)
   assert.match(out.stderr, /code: BROWSER_TIMEOUT/)
   assert.doesNotMatch(out.stderr, /BROWSER_START_FAILED/)
+})
+
+test("browser start: a deadline-limited launch that times out on Playwright's own clock is BROWSER_TIMEOUT", async () => {
+  const r = repoWithScript("export const browser = 'webkit'\nexport default async () => {}\n")
+  const out = await cli(['run', 'check.mjs', '--timeout', '1'], { cwd: r.root, home: tempHome(true, { webkit: { launch: 'hang', timeoutMs: 300 } }), env: { PROVE_UI_START_TIMEOUT_MS: '2000' } })
+  assert.equal(out.status, 1)
+  assert.match(out.stderr, /code: BROWSER_TIMEOUT/)
+  assert.doesNotMatch(out.stderr, /sandbox off/)
 })
 
 const ENGINES_SKIP = process.env.PROVE_UI_TEST_ENGINES !== '1' ? 'set PROVE_UI_TEST_ENGINES=1 (sandbox off) to run real WebKit and Firefox' : !fs.existsSync(REAL_RUNTIME) && `no Playwright runtime at ${REAL_RUNTIME}`
