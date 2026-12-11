@@ -445,17 +445,28 @@ test('browser start: a close that hangs still lets the CLI exit and stops the de
 
 const portLockDir = (port) => path.join('/tmp', `claude-${process.getuid()}`, 'prove-ui-ports', String(port))
 
-/** Like the Nuxt CLI: after delayMs binds --port on 127.0.0.1, or any free port when --port is taken; each connection receives the server's cwd. */
-const NUXT_LIKE = (delayMs) => `import fs from 'node:fs'
+/** Like the Nuxt CLI: after delayMs binds --port on host, or any free port when --port is taken; each connection receives the server's cwd. */
+const NUXT_LIKE = (delayMs, host = '127.0.0.1') => `import fs from 'node:fs'
 import net from 'node:net'
 const port = Number(process.argv[process.argv.indexOf('--port') + 1])
 fs.writeFileSync('.distro/server-started', '')
 await new Promise((r) => setTimeout(r, ${delayMs}))
 const listen = (p) => new Promise((resolve, reject) => {
   const s = net.createServer((c) => c.on('error', () => {}).end(process.cwd()))
-  s.once('error', reject).listen(p, '127.0.0.1', resolve)
+  s.once('error', reject).listen(p, '${host}', resolve)
 })
 await listen(port).catch(() => listen(0))
+`
+
+/** Listens on --port, closes it again (as a port probe does), marks .distro/server-closed and stays alive without a socket. */
+const LISTEN_THEN_CLOSE = `import fs from 'node:fs'
+import net from 'node:net'
+const port = Number(process.argv[process.argv.indexOf('--port') + 1])
+const s = net.createServer()
+await new Promise((resolve, reject) => s.once('error', reject).listen(port, '127.0.0.1', resolve))
+await new Promise((resolve) => s.close(resolve))
+fs.writeFileSync('.distro/server-closed', '')
+setInterval(() => {}, 1000)
 `
 
 const WHOSE_SERVER = (holdMs) => `import net from 'node:net'
@@ -472,21 +483,49 @@ export default async ({ baseUrl }) => {
 /** Off the default branch, so a concurrent suite's dev servers on that branch's port cannot answer these runs. */
 const F012_BRANCH = `f012-${process.pid}`
 
-const servingRepo = (delayMs, holdMs = 0) => {
+const servingRepo = (delayMs, holdMs = 0, server = NUXT_LIKE(delayMs)) => {
   const r = withDevScript(repoWithScript(WHOSE_SERVER(holdMs)), 'node server.mjs')
-  fs.writeFileSync(path.join(r.root, 'server.mjs'), NUXT_LIKE(delayMs))
+  fs.writeFileSync(path.join(r.root, 'server.mjs'), server)
   execFileSync('git', ['checkout', '-q', '-b', F012_BRANCH], { cwd: r.root })
   return r
 }
 
 const serveRun = (r, opts = {}) => cli(['run', 'check.mjs', '--serve', '--timeout', '30'], { cwd: r.root, home: tempHome(), ...opts })
 
+const waitForFile = async (file, what, ms = 10000) => {
+  const end = Date.now() + ms
+  while (!fs.existsSync(file)) {
+    if (Date.now() > end) assert.fail(`${what} did not appear within ${ms} ms: ${file}`)
+    await new Promise((r) => setTimeout(r, 20))
+  }
+}
+
+/** A server that answers 'foreign'; its listen error is kept for the test to report instead of crashing the file. */
+const foreignServer = (t) => {
+  const server = net.createServer((c) => c.on('error', () => {}).end('foreign'))
+  let error = null
+  server.on('error', (e) => (error = e))
+  t.after(() => server.close())
+  return { server, assertListened: (port) => error && assert.fail(`the test's foreign server could not listen on port ${port}: ${error.message}`) }
+}
+
+/** Binds the dev server's port from the test once `marker` exists in the repo. */
+const takePortAfter = (r, marker, foreign, port) => (child) => {
+  const poll = setInterval(() => {
+    if (!fs.existsSync(path.join(r.root, '.distro', marker))) return
+    clearInterval(poll)
+    foreign.server.listen(port, '127.0.0.1')
+  }, 10)
+  child.once('close', () => clearInterval(poll))
+}
+
 test("F012: two overlapping --serve runs on one port: neither check drives the other run's server", async () => {
   const a = servingRepo(3000, 3000)
   const b = servingRepo(1000, 3000)
   assert.equal(branchPort(a.root), branchPort(b.root))
-  const first = serveRun(a)
-  await new Promise((r) => setTimeout(r, 300))
+  let pidA
+  const first = serveRun(a, { onChild: (child) => (pidA = child.pid) })
+  await waitForFile(path.join(portLockDir(branchPort(a.root)), String(pidA)), "the first run's port lock")
   const [outA, outB] = await Promise.all([first, serveRun(b)])
   for (const out of [outA, outB]) assert.doesNotMatch(out.stderr, /drove the server of/)
   assert.equal(outA.status, 0, outA.stderr)
@@ -499,23 +538,41 @@ test("F012: two overlapping --serve runs on one port: neither check drives the o
 test('F012: a server another process binds while the dev server starts is refused, and the dev server is stopped', async (t) => {
   const r = servingRepo(1500)
   const port = branchPort(r.root)
-  const foreign = net.createServer((c) => c.on('error', () => {}).end('foreign'))
-  t.after(() => foreign.close())
-  const out = await serveRun(r, {
-    onChild: (child) => {
-      const poll = setInterval(() => {
-        if (!fs.existsSync(path.join(r.root, '.distro', 'server-started'))) return
-        clearInterval(poll)
-        foreign.listen(port, '127.0.0.1')
-      }, 10)
-      child.once('close', () => clearInterval(poll))
-    }
-  })
+  const foreign = foreignServer(t)
+  const out = await serveRun(r, { onChild: takePortAfter(r, 'server-started', foreign, port) })
+  foreign.assertListened(port)
   assert.doesNotMatch(out.stderr, /drove the server of/)
   assert.equal(out.status, 1)
   assert.match(out.stderr, /code: BROWSER_PORT_BUSY/)
   assert.match(out.stderr, new RegExp(`port ${port} answers, but this run's dev server did not bind it`))
   assert.deepEqual(fs.existsSync(portLockDir(port)) ? fs.readdirSync(portLockDir(port)) : [], [], 'the port lock survived the run')
+})
+
+test('F012: a dev server that binds 0.0.0.0 on the port is this run\'s server', async () => {
+  const out = await serveRun(servingRepo(0, 0, NUXT_LIKE(0, '0.0.0.0')))
+  assert.equal(out.status, 0, out.stderr)
+})
+
+test('F012: a dev server that binds :: on the port is this run\'s server', async (t) => {
+  const ipv6 = await new Promise((resolve) => {
+    const s = net.createServer().once('error', () => resolve(false))
+    s.listen(0, '::', () => s.close(() => resolve(true)))
+  })
+  if (!ipv6) return t.skip('this host cannot listen on ::')
+  const out = await serveRun(servingRepo(0, 0, NUXT_LIKE(0, '::')))
+  assert.equal(out.status, 0, out.stderr)
+})
+
+test('F012: a dev server that listened on the port and closed it does not own the port another server then takes', async (t) => {
+  const r = servingRepo(0, 0, LISTEN_THEN_CLOSE)
+  const port = branchPort(r.root)
+  const foreign = foreignServer(t)
+  const out = await serveRun(r, { onChild: takePortAfter(r, 'server-closed', foreign, port) })
+  foreign.assertListened(port)
+  assert.doesNotMatch(out.stderr, /drove the server of/)
+  assert.equal(out.status, 1)
+  assert.match(out.stderr, /code: BROWSER_PORT_BUSY/)
+  assert.match(out.stderr, /it closed every socket it listened on/)
 })
 
 test('F012: a single --serve run drives its own server and releases the port lock', async () => {
