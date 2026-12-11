@@ -268,6 +268,26 @@ export default async ({ shot }) => {
   assert.equal(manifest.browser, 'chromium')
 })
 
+test('F004: top-level temp files of a check stay in the run tmp and are removed, on success, BROWSER_INVALID and BROWSER_RUNTIME_MISSING', async () => {
+  const cases = [['', null, undefined], ["export const browser = 'safari'\n", 'BROWSER_INVALID', undefined], ["export const browser = 'webkit'\n", 'BROWSER_RUNTIME_MISSING', { webkit: { executable: '/nonexistent/webkit' } }]]
+  for (const [exportLine, code, fake] of cases) {
+    const outer = fs.mkdtempSync(path.join(os.tmpdir(), 'prove ui outer-'))
+    const r = repoWithScript(`import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+fs.writeFileSync(path.join(os.tmpdir(), 'top-level.txt'), 'x')
+${exportLine}export default async () => {}
+`)
+    const out = await cli(['run', 'check.mjs'], { cwd: r.root, home: tempHome(true, fake), env: { TMPDIR: outer } })
+    assert.equal(out.status, code ? 1 : 0, out.stderr)
+    if (code) assert.match(out.stderr, new RegExp(`code: ${code}`))
+    assert.deepEqual(fs.readdirSync(outer), [], 'the check wrote into the caller TMPDIR')
+    const runs = path.join(r.root, '.distro', 'browser')
+    const leftovers = fs.existsSync(runs) ? fs.readdirSync(runs).filter((d) => fs.existsSync(path.join(runs, d, 'tmp'))) : []
+    assert.deepEqual(leftovers, [], 'a run tmp folder survived')
+  }
+})
+
 test("browser export: 'safari' is BROWSER_INVALID before the dev server starts", async () => {
   const r = withDevScript(repoWithScript("export const browser = 'safari'\nexport default async () => {}\n"), 'touch served')
   const out = await cli(['run', 'check.mjs', '--serve'], { cwd: r.root, home: tempHome() })
