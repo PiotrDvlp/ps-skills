@@ -250,6 +250,30 @@ test('crash and rerun/ an empty answer is flagged', () => {
   assert.ok(check(LOCK + 'Second run:\nAfter crash: reclaim removes the stale lock.\n').includes(NO_SECOND_RUN));
 });
 
+test('crash and rerun/ a job task also needs the After crash line', () => {
+  assert.ok(startsWith(check(JOB), "[Task 8: Install the nightly sync] no 'After crash:'"));
+});
+
+test('crash and rerun/ an empty bold label is flagged', () => {
+  assert.ok(check(LOCK + '- **Second run:**\n- **After crash:** reclaim removes the stale lock.\n').includes(NO_SECOND_RUN));
+});
+
+test('crash and rerun/ colon outside bold, numbered items and variant labels pass', () => {
+  assert.deepEqual(check(LOCK + '**Second run**: no-op, exits 0.\n1. After a crash: reclaim removes the stale lock.\n'), []);
+  assert.deepEqual(check(LOCK + 'Rerun: no-op.\nCrash halfway: reclaim removes the stale lock.\n'), []);
+});
+
+test('crash and rerun/ UI task titles are not classified', () => {
+  for (const title of ['Address review comments on the state doc', 'Added error state to the form', 'Write the job title copy']) {
+    assert.deepEqual(check(GOOD + `### Task 11: ${title}\nRun \`npm test\`; exits 0.\n`), [], title);
+  }
+});
+
+test('crash and rerun/ a plist in an xml fence classifies the task', () => {
+  const text = GOOD + '### Task 12: Wire the nightly sync\n```xml\n<plist version="1.0"><dict></dict></plist>\n```\nRun `npm test`; exits 0.\n';
+  assert.ok(startsWith(check(text), "[Task 12: Wire the nightly sync] no 'Second run:'"));
+});
+
 test('crash and rerun/ launchd in prose does not classify the task', () => {
   assert.deepEqual(check(GOOD + '### Task 10: Update the guard\nThe weekly launchd job reads this file. Run `npm test`; exits 0.\n'), []);
 });
