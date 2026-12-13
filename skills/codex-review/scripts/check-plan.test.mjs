@@ -220,6 +220,68 @@ test('negative proof/ a test file path in the body classifies the task', () => {
   assert.ok(startsWith(check(text), '[Task 6: Guard the push] no negative proof'));
 });
 
+// ---------------------------------------------------------------- crash and rerun/
+
+const LOCK = GOOD + '### Task 7: Add the push lock script\nRun `node scripts/lock.mjs acquire`; exits 0 and prints `locked`.\n';
+const JOB = GOOD + '### Task 8: Install the nightly sync\nCopy `launchd/sync.plist` to `~/Library/LaunchAgents/`; `launchctl list` prints `sync`.\n';
+const NO_SECOND_RUN = "[Task 7: Add the push lock script] no 'Second run:' line (what a second run does)";
+const NO_AFTER_CRASH = "[Task 7: Add the push lock script] no 'After crash:' line (what a crash halfway leaves behind and how it is reconciled)";
+
+test('crash and rerun/ a task adding a script needs both lines', () => {
+  const found = check(LOCK);
+  assert.ok(found.includes(NO_SECOND_RUN));
+  assert.ok(found.includes(NO_AFTER_CRASH));
+});
+
+test('crash and rerun/ a scheduled job in code classifies the task', () => {
+  assert.ok(startsWith(check(JOB), "[Task 8: Install the nightly sync] no 'Second run:'"));
+});
+
+test('crash and rerun/ both lines present pass', () => {
+  const text = LOCK + 'Second run: exits 1 with `BUSY`; no state changes.\nAfter crash: a lock older than 10 min is stale; `node scripts/lock.mjs reclaim` removes it.\n';
+  assert.deepEqual(check(text), []);
+});
+
+test('crash and rerun/ list and bold forms pass', () => {
+  assert.deepEqual(check(LOCK + '- **Second run:** no-op, exits 0.\n- **After crash:** reclaim step removes the stale lock.\n'), []);
+});
+
+test('crash and rerun/ an empty answer is flagged', () => {
+  assert.ok(check(LOCK + 'Second run:\nAfter crash: reclaim removes the stale lock.\n').includes(NO_SECOND_RUN));
+});
+
+test('crash and rerun/ a job task also needs the After crash line', () => {
+  assert.ok(startsWith(check(JOB), "[Task 8: Install the nightly sync] no 'After crash:'"));
+});
+
+test('crash and rerun/ an empty bold label is flagged', () => {
+  assert.ok(check(LOCK + '- **Second run:**\n- **After crash:** reclaim removes the stale lock.\n').includes(NO_SECOND_RUN));
+});
+
+test('crash and rerun/ colon outside bold, numbered items and variant labels pass', () => {
+  assert.deepEqual(check(LOCK + '**Second run**: no-op, exits 0.\n1. After a crash: reclaim removes the stale lock.\n'), []);
+  assert.deepEqual(check(LOCK + 'Rerun: no-op.\nCrash halfway: reclaim removes the stale lock.\n'), []);
+});
+
+test('crash and rerun/ UI task titles are not classified', () => {
+  for (const title of ['Address review comments on the state doc', 'Added error state to the form', 'Write the job title copy']) {
+    assert.deepEqual(check(GOOD + `### Task 11: ${title}\nRun \`npm test\`; exits 0.\n`), [], title);
+  }
+});
+
+test('crash and rerun/ a plist in an xml fence classifies the task', () => {
+  const text = GOOD + '### Task 12: Wire the nightly sync\n```xml\n<plist version="1.0"><dict></dict></plist>\n```\nRun `npm test`; exits 0.\n';
+  assert.ok(startsWith(check(text), "[Task 12: Wire the nightly sync] no 'Second run:'"));
+});
+
+test('crash and rerun/ launchd in prose does not classify the task', () => {
+  assert.deepEqual(check(GOOD + '### Task 10: Update the guard\nThe weekly launchd job reads this file. Run `npm test`; exits 0.\n'), []);
+});
+
+test('crash and rerun/ a task that only edits code is not classified', () => {
+  assert.deepEqual(check(GOOD + '### Task 9: Rename the helper\nRun `npm test`; exits 0.\n'), []);
+});
+
 // ---------------------------------------------------------------- cli/
 
 function cliOn(content) {

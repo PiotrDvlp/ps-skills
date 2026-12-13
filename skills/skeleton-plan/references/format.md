@@ -253,6 +253,7 @@ The format check runs on the plan alone, before the gate exports any commit, so 
   - `Needs:` the tasks that must be done first.
   - `Decided here:` what the blocks and the test titles leave open: exact copy the spec fixes, an algorithm, a constant.
   - One verification command and its expected output; `Negative proof:` where a check could pass without the change.
+  - `Second run:` and `After crash:` when the task adds a script, scheduled job, lock or state-writing command: what a second run does, and what a crash halfway leaves behind and how it is reconciled. The codex-review plan preflight blocks the task without them.
 - Acceptance and Rollback sections.
 
 ### What the gate checks below the line
