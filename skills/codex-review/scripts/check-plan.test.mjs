@@ -220,6 +220,44 @@ test('negative proof/ a test file path in the body classifies the task', () => {
   assert.ok(startsWith(check(text), '[Task 6: Guard the push] no negative proof'));
 });
 
+// ---------------------------------------------------------------- crash and rerun/
+
+const LOCK = GOOD + '### Task 7: Add the push lock script\nRun `node scripts/lock.mjs acquire`; exits 0 and prints `locked`.\n';
+const JOB = GOOD + '### Task 8: Install the nightly sync\nCopy `launchd/sync.plist` to `~/Library/LaunchAgents/`; `launchctl list` prints `sync`.\n';
+const NO_SECOND_RUN = "[Task 7: Add the push lock script] no 'Second run:' line (what a second run does)";
+const NO_AFTER_CRASH = "[Task 7: Add the push lock script] no 'After crash:' line (what a crash halfway leaves behind and how it is reconciled)";
+
+test('crash and rerun/ a task adding a script needs both lines', () => {
+  const found = check(LOCK);
+  assert.ok(found.includes(NO_SECOND_RUN));
+  assert.ok(found.includes(NO_AFTER_CRASH));
+});
+
+test('crash and rerun/ a scheduled job in code classifies the task', () => {
+  assert.ok(startsWith(check(JOB), "[Task 8: Install the nightly sync] no 'Second run:'"));
+});
+
+test('crash and rerun/ both lines present pass', () => {
+  const text = LOCK + 'Second run: exits 1 with `BUSY`; no state changes.\nAfter crash: a lock older than 10 min is stale; `node scripts/lock.mjs reclaim` removes it.\n';
+  assert.deepEqual(check(text), []);
+});
+
+test('crash and rerun/ list and bold forms pass', () => {
+  assert.deepEqual(check(LOCK + '- **Second run:** no-op, exits 0.\n- **After crash:** reclaim step removes the stale lock.\n'), []);
+});
+
+test('crash and rerun/ an empty answer is flagged', () => {
+  assert.ok(check(LOCK + 'Second run:\nAfter crash: reclaim removes the stale lock.\n').includes(NO_SECOND_RUN));
+});
+
+test('crash and rerun/ launchd in prose does not classify the task', () => {
+  assert.deepEqual(check(GOOD + '### Task 10: Update the guard\nThe weekly launchd job reads this file. Run `npm test`; exits 0.\n'), []);
+});
+
+test('crash and rerun/ a task that only edits code is not classified', () => {
+  assert.deepEqual(check(GOOD + '### Task 9: Rename the helper\nRun `npm test`; exits 0.\n'), []);
+});
+
 // ---------------------------------------------------------------- cli/
 
 function cliOn(content) {

@@ -30,6 +30,10 @@ const CHECK_TITLE = /\b(add|write|create|build|extend|harden|introduce)\w*\b[^\n
 const TEST_FILE = /[\w./-]*(?:\.(?:test|spec)\.\w+|\/test_\w+\.py|_test\.(?:py|go))\b/;
 const NEGATIVE_PROOF = /\b(negative proof|mutation proof|red first|prove[sd]? (?:it|that it|the check) can fail)\b[^\n]*(?:\n(?!\s*\n)[^\n]*)*/i;
 const FAIL_EXPECTED = /\b(exit\w*\s+(?:non-?zero|[1-9]\d*)|non-?zero|fails?|failing|rejects?|denied|blocked|red)\b/i;
+const STATEFUL_TITLE = /\b(add|write|create|build|introduce|install|schedule)\w*\b[^\n]{0,60}\b(scripts?|cron\w*|launchd|scheduled|jobs?|daemon|lock\w*|state|ledger|queue|migration)\b/i;
+const STATEFUL_BODY = /\b(crontab|launchd|launchctl|LaunchAgents)\b|\.plist\b/i;
+const SECOND_RUN = /^\s*(?:[-*+]\s+)?\**(?:second run|re-?run)\s*:\**[ \t]*\S/im;
+const AFTER_CRASH = /^\s*(?:[-*+]\s+)?\**(?:after (?:a )?crash|crash halfway)\s*:\**[ \t]*\S/im;
 
 /** Python str.splitlines() for \n, \r\n and \r: no trailing empty element. */
 function splitLines(text) {
@@ -142,6 +146,10 @@ function taskFindings(lines) {
       const proof = NEGATIVE_PROOF.exec(text);
       if (!proof) out.push(`[${title}] no negative proof (a 'Negative proof:' line with a command expected to fail)`);
       else if (!FAIL_EXPECTED.test(proof[0])) out.push(`[${title}] negative proof names no failing result (exit 1, non-zero, fails, rejects)`);
+    }
+    if (STATEFUL_TITLE.test(title) || STATEFUL_BODY.test(codeText(text))) {
+      if (!SECOND_RUN.test(text)) out.push(`[${title}] no 'Second run:' line (what a second run does)`);
+      if (!AFTER_CRASH.test(text)) out.push(`[${title}] no 'After crash:' line (what a crash halfway leaves behind and how it is reconciled)`);
     }
   }
   return out;
