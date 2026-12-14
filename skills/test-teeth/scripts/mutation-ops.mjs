@@ -126,7 +126,20 @@ export function planMutations(files, { maxMutations = 10, manual = [] } = {}) {
         const after = source.slice(parenAt + 1).replace(/^\s*/, '');
         if (after.startsWith('!')) return null;
         if (RISKY_IF_PREFIX.test(after)) return null;
-        return { at: parenAt + 1, len: 0, replacement: '!', note: 'if (<cond>) → if (!<cond>)' };
+        const masked = maskedRanges(source);
+        let depth = 0;
+        for (let i = parenAt + 1; i < source.length; i++) {
+          if (inRanges(i, masked)) continue;
+          if (source[i] === '(') depth++;
+          else if (source[i] === ')') {
+            if (depth === 0) {
+              const cond = source.slice(parenAt + 1, i);
+              return { at: parenAt + 1, len: cond.length, replacement: `!(${cond})`, note: 'if (<cond>) → if (!(<cond>))' };
+            }
+            depth--;
+          }
+        }
+        return null;
       },
     },
     {

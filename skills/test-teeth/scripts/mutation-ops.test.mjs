@@ -48,7 +48,15 @@ test('if-invert skips already-negated conditions and risky prefixes', () => {
   const mutations = planMutations(files).filter((m) => m.kind === 'if-invert');
   assert.equal(mutations.length, 1, 'only the `if (z)` is invertible');
   const applied = applyMutation(files[0].source, mutations[0]);
-  assert.ok(applied.includes('if (!z) return 3;'));
+  assert.ok(applied.includes('if (!(z)) return 3;'));
+});
+
+test('if-invert negates the whole condition, not its first operand', () => {
+  const source = 'if (a || b) return 1;\nif (\n  f(")") &&\n  g\n) return 2;';
+  const mutations = planMutations([{ path: 'src/a.js', source }]).filter((m) => m.kind === 'if-invert');
+  const applied = mutations.map((m) => applyMutation(source, m));
+  assert.ok(applied[0].startsWith('if (!(a || b)) return 1;'));
+  assert.ok(applied[1].endsWith('if (!(\n  f(")") &&\n  g\n)) return 2;'));
 });
 
 test('empty-return skips bare returns and returns of undefined', () => {
