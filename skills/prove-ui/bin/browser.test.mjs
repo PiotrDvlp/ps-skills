@@ -12,7 +12,7 @@ import { makeRepo } from '../lib/test-repo.mjs'
 const CLI = fileURLToPath(new URL('./browser.mjs', import.meta.url))
 const REAL_RUNTIME = path.join(os.homedir(), '.dev-browser', 'node_modules', 'playwright', 'index.mjs')
 
-/** Per-engine behaviour comes from fake.json next to this file: launch ('reject' | 'hang'), timeoutMs, launchDelayMs, executable, pages ('none'), newPage, evaluate and close ('hang'). Like real Playwright, a hanging launch rejects with a TimeoutError after options.timeout ms (timeoutMs overrides that clock). */
+/** Per-engine behaviour comes from fake.json next to this file: launch ('reject' | 'hang'), timeoutMs, launchDelayMs, executable (a path, or 'throw' for Playwright's unsupported-platform error), pages ('none'), newPage, evaluate and close ('hang'). Like real Playwright, a hanging launch rejects with a TimeoutError after options.timeout ms (timeoutMs overrides that clock). */
 const FAKE_PLAYWRIGHT = `import fs from 'node:fs'
 import { EventEmitter } from 'node:events'
 import { fileURLToPath } from 'node:url'
@@ -21,7 +21,10 @@ const append = (name, entry) => fs.appendFileSync(at(name), JSON.stringify(entry
 const config = (name) => (fs.existsSync(at('fake.json')) ? JSON.parse(fs.readFileSync(at('fake.json'), 'utf8'))[name] : undefined) ?? {}
 const never = () => new Promise(() => {})
 const engine = (name) => ({
-  executablePath: () => config(name).executable ?? fileURLToPath(import.meta.url),
+  executablePath: () => {
+    if (config(name).executable === 'throw') throw new Error('Browser is not supported on current platform')
+    return config(name).executable ?? fileURLToPath(import.meta.url)
+  },
   launchPersistentContext: async (profile, options) => {
     const c = config(name)
     append('launches.jsonl', { name, args: options.args ?? [] })
@@ -313,6 +316,90 @@ export default async () => {}
   }
 })
 
+const runDirs = (r) => {
+  const runs = path.join(r.root, '.distro', 'browser')
+  return fs.existsSync(runs) ? fs.readdirSync(runs) : []
+}
+
+for (const [name, body, location] of [
+  ['a syntax error', 'export default async () => { const = 1 }\n', null],
+  ['a missing import', "import './nope.mjs'\nexport default async () => {}\n", null],
+  ['a top-level throw', "const x = 1\nif (x) throw new Error('top boom')\nexport default async () => {}\n", /could not be loaded: top boom \(at [^)]*\/check\.mjs:2:\d+\)$/m],
+  ['a rejected top-level await', "import fs from 'node:fs'\nawait fs.promises.readFile('/prove-ui-no-such-file')\nexport default async () => {}\n", /could not be loaded: ENOENT.* \(at \/[^)]*\/check\.mjs:2:\d+\)$/m]
+]) {
+  test(`F014: a check with ${name} is BROWSER_SCRIPT_FAILED and leaves no run dir`, async () => {
+    const r = repoWithScript(body)
+    const home = tempHome()
+    const out = await cli(['run', 'check.mjs'], { cwd: r.root, home })
+    assert.equal(out.status, 1, out.stderr)
+    assert.match(out.stderr, /code: BROWSER_SCRIPT_FAILED/)
+    assert.match(out.stderr, /^error: check\.mjs could not be loaded: \S/m)
+    if (location) assert.match(out.stderr, location)
+    else assert.doesNotMatch(out.stderr, /could not be loaded: .*\(at /)
+    if (name === 'a syntax error') assert.match(out.stderr, /node --check "[^"]*\/check\.mjs" shows the line/)
+    assert.deepEqual(runDirs(r), [])
+    assert.deepEqual(jsonl(home, 'launches.jsonl'), [])
+  })
+}
+
+test('F014: an executablePath that throws (unsupported platform) is BROWSER_RUNTIME_MISSING and leaves no run dir', async () => {
+  const r = repoWithScript("export const browser = 'webkit'\nexport default async () => {}\n")
+  const home = tempHome(true, { webkit: { executable: 'throw' } })
+  const out = await cli(['run', 'check.mjs'], { cwd: r.root, home })
+  assert.equal(out.status, 1, out.stderr)
+  assert.match(out.stderr, /code: BROWSER_RUNTIME_MISSING/)
+  assert.match(out.stderr, /Browser is not supported on current platform/)
+  assert.match(out.stderr, /help\[1\]: .*update the Playwright runtime.*not verified in webkit/)
+  assert.deepEqual(runDirs(r), [])
+  assert.deepEqual(jsonl(home, 'launches.jsonl'), [])
+})
+
+test('F015: a top-level await longer than --timeout is BROWSER_TIMEOUT within the timeout and leaves no run dir', async () => {
+  const r = repoWithScript('await new Promise((resolve) => setTimeout(resolve, 8000))\nexport default async () => {}\n')
+  const home = tempHome()
+  const started = Date.now()
+  const out = await cli(['run', 'check.mjs', '--timeout', '1'], { cwd: r.root, home })
+  assert.ok(Date.now() - started < 5000, `took ${Date.now() - started} ms`)
+  assert.equal(out.status, 1, out.stderr)
+  assert.match(out.stderr, /code: BROWSER_TIMEOUT/)
+  assert.match(out.stderr, /^error: check\.mjs top-level code did not finish within 1 s/m)
+  assert.deepEqual(runDirs(r), [])
+  assert.deepEqual(jsonl(home, 'launches.jsonl'), [])
+})
+
+test('F015: a top-level await that never settles exits non-zero with BROWSER_SCRIPT_STALLED and leaves no run dir', async () => {
+  const r = repoWithScript('await new Promise(() => {})\nexport default async () => {}\n')
+  const out = await cli(['run', 'check.mjs'], { cwd: r.root, home: tempHome() })
+  assert.equal(out.status, 1, `status ${out.status}, stderr: ${JSON.stringify(out.stderr)}`)
+  assert.match(out.stderr, /code: BROWSER_SCRIPT_STALLED/)
+  assert.deepEqual(runDirs(r), [])
+})
+
+test('F015: a slow Playwright runtime load is BROWSER_TIMEOUT that does not blame the check top-level code', async () => {
+  const r = repoWithScript('export default async () => {}\n')
+  const home = tempHome()
+  const index = path.join(fakeDir(home), 'index.mjs')
+  fs.writeFileSync(index, `await new Promise((resolve) => setTimeout(resolve, 8000))\n${fs.readFileSync(index, 'utf8')}`)
+  const out = await cli(['run', 'check.mjs', '--timeout', '1'], { cwd: r.root, home })
+  assert.equal(out.status, 1, out.stderr)
+  assert.match(out.stderr, /code: BROWSER_TIMEOUT/)
+  assert.match(out.stderr, /^error: the Playwright runtime did not load within 1 s/m)
+  assert.doesNotMatch(out.stderr, /top-level code|move the wait/)
+  assert.deepEqual(runDirs(r), [])
+})
+
+test('F015: a default() that awaits a promise nothing settles is BROWSER_TIMEOUT with normal teardown, not BROWSER_SCRIPT_STALLED', async () => {
+  const r = repoWithScript('export default () => new Promise(() => {})\n')
+  const home = tempHome()
+  const out = await cli(['run', 'check.mjs', '--timeout', '2'], { cwd: r.root, home })
+  assert.equal(out.status, 1, out.stderr)
+  assert.match(out.stderr, /code: BROWSER_TIMEOUT/)
+  assert.match(out.stderr, /^error: the script did not finish within 2 s/m)
+  assert.equal(jsonl(home, 'closes.jsonl').length, 1, 'teardown did not close the context')
+  const runs = path.join(r.root, '.distro', 'browser')
+  assert.deepEqual(runDirs(r).filter((d) => fs.existsSync(path.join(runs, d, 'tmp')) || fs.existsSync(path.join(runs, d, 'profile'))), [], 'teardown left tmp or profile')
+})
+
 test('F004: top-level temp files of a check stay in the run tmp and are removed, on success, BROWSER_INVALID and BROWSER_RUNTIME_MISSING', async () => {
   const cases = [['', null, undefined], ["export const browser = 'safari'\n", 'BROWSER_INVALID', undefined], ["export const browser = 'webkit'\n", 'BROWSER_RUNTIME_MISSING', { webkit: { executable: '/nonexistent/webkit' } }]]
   for (const [exportLine, code, fake] of cases) {
@@ -441,6 +528,208 @@ test('browser start: a close that hangs still lets the CLI exit and stops the de
     s.once('connect', () => (s.destroy(), resolve(true)))
     s.once('error', () => resolve(false))
   }), false, `port ${port} still accepts connections`)
+})
+
+const portLockDir = (port) => path.join('/tmp', `claude-${process.getuid()}`, 'prove-ui-ports', String(port))
+
+/** Like the Nuxt CLI: after delayMs binds --port on host, or any free port when --port is taken; each connection receives the server's cwd. */
+const NUXT_LIKE = (delayMs, host = '127.0.0.1') => `import fs from 'node:fs'
+import net from 'node:net'
+const port = Number(process.argv[process.argv.indexOf('--port') + 1])
+fs.writeFileSync('.distro/server-started', '')
+await new Promise((r) => setTimeout(r, ${delayMs}))
+const listen = (p) => new Promise((resolve, reject) => {
+  const s = net.createServer((c) => c.on('error', () => {}).end(process.cwd()))
+  s.once('error', reject).listen(p, '${host}', resolve)
+})
+await listen(port).catch(() => listen(0))
+`
+
+/** Listens on --port, closes it again (as a port probe does), marks .distro/server-closed and stays alive without a socket. */
+const LISTEN_THEN_CLOSE = `import fs from 'node:fs'
+import net from 'node:net'
+const port = Number(process.argv[process.argv.indexOf('--port') + 1])
+const s = net.createServer()
+await new Promise((resolve, reject) => s.once('error', reject).listen(port, '127.0.0.1', resolve))
+await new Promise((resolve) => s.close(resolve))
+fs.writeFileSync('.distro/server-closed', '')
+setInterval(() => {}, 1000)
+`
+
+/** A child process listens on --port and exits without close(), as a crash does; the parent stays alive and marks .distro/server-crashed. */
+const CHILD_LISTENS_THEN_DIES = `import { spawn } from 'node:child_process'
+import fs from 'node:fs'
+const port = Number(process.argv[process.argv.indexOf('--port') + 1])
+const child = spawn(process.execPath, ['-e', 'require("node:net").createServer().listen(' + port + ', "127.0.0.1", () => process.exit(0))'], { stdio: 'inherit' })
+child.on('exit', () => fs.writeFileSync('.distro/server-crashed', ''))
+setInterval(() => {}, 1000)
+`
+
+/** Binds --port with no host (bound at once), then blocks its event loop for 1500 ms before 'listening' can fire. */
+const BUSY_AFTER_BIND = `import net from 'node:net'
+const port = Number(process.argv[process.argv.indexOf('--port') + 1])
+net.createServer((c) => c.on('error', () => {}).end(process.cwd())).listen(port)
+const end = Date.now() + 1500
+while (Date.now() < end) {}
+`
+
+const WHOSE_SERVER = (holdMs) => `import net from 'node:net'
+export default async ({ baseUrl }) => {
+  const who = await new Promise((resolve, reject) => {
+    let data = ''
+    net.connect(Number(new URL(baseUrl).port), '127.0.0.1').on('data', (d) => (data += d)).on('end', () => resolve(data)).on('error', reject)
+  })
+  if (who !== process.cwd()) throw new Error('drove the server of ' + who)
+  await new Promise((r) => setTimeout(r, ${holdMs}))
+}
+`
+
+/** Off the default branch, so a concurrent suite's dev servers on that branch's port cannot answer these runs. */
+const F012_BRANCH = `f012-${process.pid}`
+
+const servingRepo = (delayMs, holdMs = 0, server = NUXT_LIKE(delayMs)) => {
+  const r = withDevScript(repoWithScript(WHOSE_SERVER(holdMs)), 'node server.mjs')
+  fs.writeFileSync(path.join(r.root, 'server.mjs'), server)
+  execFileSync('git', ['checkout', '-q', '-b', F012_BRANCH], { cwd: r.root })
+  return r
+}
+
+const serveRun = (r, opts = {}) => cli(['run', 'check.mjs', '--serve', '--timeout', '30'], { cwd: r.root, home: tempHome(), ...opts })
+
+const waitForFile = async (file, what, ms = 10000) => {
+  const end = Date.now() + ms
+  while (!fs.existsSync(file)) {
+    if (Date.now() > end) assert.fail(`${what} did not appear within ${ms} ms: ${file}`)
+    await new Promise((r) => setTimeout(r, 20))
+  }
+}
+
+/** A server that answers 'foreign'; its listen error is kept for the test to report instead of crashing the file. */
+const foreignServer = (t) => {
+  const server = net.createServer((c) => c.on('error', () => {}).end('foreign'))
+  let error = null
+  server.on('error', (e) => (error = e))
+  t.after(() => server.close())
+  return { server, assertListened: (port) => error && assert.fail(`the test's foreign server could not listen on port ${port}: ${error.message}`) }
+}
+
+/** Binds the dev server's port from the test once `marker` exists in the repo. */
+const takePortAfter = (r, marker, foreign, port) => (child) => {
+  const poll = setInterval(() => {
+    if (!fs.existsSync(path.join(r.root, '.distro', marker))) return
+    clearInterval(poll)
+    foreign.server.listen(port, '127.0.0.1')
+  }, 10)
+  child.once('close', () => clearInterval(poll))
+}
+
+test("F012: two overlapping --serve runs on one port: neither check drives the other run's server", async () => {
+  const a = servingRepo(3000, 3000)
+  const b = servingRepo(1000, 3000)
+  assert.equal(branchPort(a.root), branchPort(b.root))
+  let pidA
+  const first = serveRun(a, { onChild: (child) => (pidA = child.pid) })
+  await waitForFile(path.join(portLockDir(branchPort(a.root)), String(pidA)), "the first run's port lock")
+  const [outA, outB] = await Promise.all([first, serveRun(b)])
+  for (const out of [outA, outB]) assert.doesNotMatch(out.stderr, /drove the server of/)
+  assert.equal(outA.status, 0, outA.stderr)
+  assert.equal(outB.status, 1)
+  assert.match(outB.stderr, /code: BROWSER_PORT_BUSY/)
+  assert.match(outB.stderr, new RegExp(`another prove-ui run \\(pid \\d+\\) holds port ${branchPort(a.root)}`))
+  assert.ok(!fs.existsSync(path.join(b.root, '.distro', 'server-started')), "the second run started its dev server")
+})
+
+test('F012: a server another process binds while the dev server starts is refused, and the dev server is stopped', async (t) => {
+  const r = servingRepo(1500)
+  const port = branchPort(r.root)
+  const foreign = foreignServer(t)
+  const out = await serveRun(r, { onChild: takePortAfter(r, 'server-started', foreign, port) })
+  foreign.assertListened(port)
+  assert.doesNotMatch(out.stderr, /drove the server of/)
+  assert.equal(out.status, 1)
+  assert.match(out.stderr, /code: BROWSER_PORT_BUSY/)
+  assert.match(out.stderr, new RegExp(`port ${port} answers, but this run's dev server did not bind it`))
+  assert.deepEqual(fs.existsSync(portLockDir(port)) ? fs.readdirSync(portLockDir(port)) : [], [], 'the port lock survived the run')
+})
+
+test('F012: a dev server that binds 0.0.0.0 on the port is this run\'s server', async () => {
+  const out = await serveRun(servingRepo(0, 0, NUXT_LIKE(0, '0.0.0.0')))
+  assert.equal(out.status, 0, out.stderr)
+})
+
+test('F012: a dev server that binds :: on the port is this run\'s server', async (t) => {
+  const ipv6 = await new Promise((resolve) => {
+    const s = net.createServer().once('error', () => resolve(false))
+    s.listen(0, '::', () => s.close(() => resolve(true)))
+  })
+  if (!ipv6) return t.skip('this host cannot listen on ::')
+  const out = await serveRun(servingRepo(0, 0, NUXT_LIKE(0, '::')))
+  assert.equal(out.status, 0, out.stderr)
+})
+
+test('F012: a dev server that listened on the port and closed it does not own the port another server then takes', async (t) => {
+  const r = servingRepo(0, 0, LISTEN_THEN_CLOSE)
+  const port = branchPort(r.root)
+  const foreign = foreignServer(t)
+  const out = await serveRun(r, { onChild: takePortAfter(r, 'server-closed', foreign, port) })
+  foreign.assertListened(port)
+  assert.doesNotMatch(out.stderr, /drove the server of/)
+  assert.equal(out.status, 1)
+  assert.match(out.stderr, /code: BROWSER_PORT_BUSY/)
+  assert.match(out.stderr, /it closed every socket it listened on/)
+})
+
+test('F012: a dev-server process that listened and died without close() does not own the port another server then takes', async (t) => {
+  const r = servingRepo(0, 0, CHILD_LISTENS_THEN_DIES)
+  const port = branchPort(r.root)
+  const foreign = foreignServer(t)
+  const out = await serveRun(r, { onChild: takePortAfter(r, 'server-crashed', foreign, port) })
+  foreign.assertListened(port)
+  assert.doesNotMatch(out.stderr, /drove the server of/)
+  assert.equal(out.status, 1)
+  assert.match(out.stderr, /code: BROWSER_PORT_BUSY/)
+})
+
+test('F012: a dev server whose event loop is busy for 1.5 s after it binds the port is still this run\'s server', async () => {
+  const out = await serveRun(servingRepo(0, 0, BUSY_AFTER_BIND))
+  assert.equal(out.status, 0, out.stderr)
+})
+
+test('F012: a single --serve run drives its own server and releases the port lock', async () => {
+  const r = servingRepo(0)
+  const port = branchPort(r.root)
+  const out = await serveRun(r)
+  assert.equal(out.status, 0, out.stderr)
+  assert.deepEqual(fs.existsSync(portLockDir(port)) ? fs.readdirSync(portLockDir(port)) : [], [], 'the port lock survived the run')
+})
+
+test('F012: a port lock left by a dead run is taken over', async (t) => {
+  const r = servingRepo(0)
+  const port = branchPort(r.root)
+  const dead = spawn(process.execPath, ['-e', ''])
+  await new Promise((resolve) => dead.once('exit', resolve))
+  fs.mkdirSync(portLockDir(port), { recursive: true })
+  const stale = path.join(portLockDir(port), String(dead.pid))
+  fs.writeFileSync(stale, '')
+  t.after(() => fs.rmSync(stale, { force: true }))
+  const out = await serveRun(r)
+  assert.equal(out.status, 0, out.stderr)
+  assert.ok(!fs.existsSync(stale), 'the stale lock is still there')
+})
+
+test('F012: a port lock held by a live process is BROWSER_PORT_BUSY and the dev server never starts', async (t) => {
+  const r = servingRepo(0)
+  const port = branchPort(r.root)
+  fs.mkdirSync(portLockDir(port), { recursive: true })
+  const held = path.join(portLockDir(port), String(process.pid))
+  fs.writeFileSync(held, '')
+  t.after(() => fs.rmSync(held, { force: true }))
+  const out = await serveRun(r)
+  assert.equal(out.status, 1)
+  assert.match(out.stderr, /code: BROWSER_PORT_BUSY/)
+  assert.match(out.stderr, new RegExp(`another prove-ui run \\(pid ${process.pid}\\) holds port ${port}`))
+  assert.ok(fs.existsSync(held), "the live run's lock was removed")
+  assert.ok(!fs.existsSync(path.join(r.root, '.distro', 'server-started')), 'the dev server started')
 })
 
 test('browser start: SIGTERM during launch closes the late context once and skips the check', async () => {
