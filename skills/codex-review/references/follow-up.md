@@ -15,6 +15,7 @@ its position in `## Issues`:
 
 - #1 accepted: <what changed, where>
 - #2 rejected: <why the finding does not hold, with evidence>
+- #3 declined: <the finding holds; why it is not fixed here, and the follow-up if there is one>
 ```
 
 A code v2 note has no `## Issues` section. Name each confirmed or unverified candidate by its id,
@@ -26,15 +27,21 @@ which is unique across the whole note (`## Confirmed findings`, `## Unverified f
 
 - C1 accepted: <what changed, where>
 - C2 rejected: <why the finding does not hold, with evidence>
+- C3 declined: <the finding holds; why it is not fixed here, and the follow-up if there is one>
 ```
 
-- Every issue gets a line; `rejected` always carries a reason. Refuted candidates need no line.
+- Every issue gets a line; `rejected` and `declined` always carry a reason. Refuted candidates need
+  no line.
+- Choose between the two by one question: is the finding true? False → `rejected`. True but not
+  fixed (out of scope, bounded harm, the fix costs more than the defect, deferred) → `declined`.
+- A BLOCKER is `declined` only on the user's explicit decision.
 - In a repair round, `## Prior findings` shows the earlier round's ids as `prior C1`. They are not
   this round's ids; record their dispositions in the earlier round's note.
 - Reject a finding that rests on a repo the reviewer could not read only after you check the
   claim yourself.
 - Keep this exact line shape: tooling that mines review notes skips `#N rejected` and
-  `CN rejected` issues, so a known-wrong finding is not learned from. It does not parse free prose.
+  `CN rejected` issues, so a known-wrong finding is not learned from. A `declined` finding stays in
+  as evidence. The tooling does not parse free prose.
 
 ## Comparison with /code-review
 
@@ -44,25 +51,25 @@ codex-review note: one line per distinct finding from either reviewer, in this s
 ```markdown
 ## Comparison
 
-- <codex id or -> | <claude #N or -> | both|codex-only|claude-only | accepted|rejected|open: <one-line defect>
+- <codex id or -> | <claude #N or -> | both|codex-only|claude-only | accepted|declined|rejected|open: <one-line defect>
 ```
 
 - The codex id is the candidate id (`C1`) in a v2 note and `#N` in a v1 note, the same handle as
   in `## Disposition`.
 - Two findings are `both` only when cause and consequence match.
-- `accepted` or `rejected` follows the user's decision, as in `## Disposition`. A finding still
-  undecided is `open`.
+- `accepted`, `declined` or `rejected` follows the user's decision, as in `## Disposition`. A
+  finding still undecided is `open`.
 - Every line ends in `: <one-line defect>`, whatever its status, for example
   `- C1 | #2 | both | accepted: null guard missing in toFixed call`.
 - Count across notes with one command. Write the notes root as the `Notes root:` path from
   CLAUDE.md:
 
 ```bash
-rg -I -o "\| (both|codex-only|claude-only) \| accepted" "<that path>" -g "**/codex-reviews/*.md" | sort | uniq -c
+rg -I -o "\| (both|codex-only|claude-only) \| (accepted|declined)" "<that path>" -g "**/codex-reviews/*.md" | sort | uniq -c
 ```
 
-A rise in `claude-only | accepted` lines means the reviewer misses defects that `/code-review`
-finds. Judge a model, rubric or protocol change with this count in real use. Without a
+A rise in `claude-only` lines, accepted or declined, means the reviewer misses defects that
+`/code-review` finds. Judge a model, rubric or protocol change with this count in real use. Without a
 `Notes root:` line, count over the directory that holds the `codex-reviews` notes.
 
 ## Repeat rounds on the same target

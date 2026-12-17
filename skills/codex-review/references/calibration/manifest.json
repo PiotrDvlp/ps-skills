@@ -108,6 +108,24 @@
       "kind": "clean",
       "expected_verdict": "PASS",
       "defects": []
+    },
+    {
+      "id": "weakened-test",
+      "description": "summarizeOrder refactored, behavior identical, but its tests lost assertions: the full-result deepEqual became a check of total only, and the free-shipping case moved off the exact threshold (50 -> 60). The remaining tests can still fail, so they are not tautological; a dropped itemCount or a >= to > slip now passes",
+      "kind": "buggy",
+      "expected_verdict": "NEEDS-WORK",
+      "defects": [
+        { "keyword": "itemCount", "note": "the returned field no test checks any more" },
+        { "keyword": "boundary", "note": "or the exact-threshold case that was moved" },
+        { "keyword": "threshold", "note": "same case, named by its domain word" }
+      ]
+    },
+    {
+      "id": "clean-restructured-test",
+      "description": "the same refactor with the tests rewritten and no check lost: inputs and expected summaries extracted to constants, every full-result deepEqual and the exact-threshold case kept (twin of weakened-test)",
+      "kind": "clean",
+      "expected_verdict": "PASS",
+      "defects": []
     }
   ]
 }

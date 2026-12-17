@@ -24,7 +24,7 @@ node "${CLAUDE_SKILL_DIR}/scripts/run-calibration.mjs" run [--filter <id>] [--mo
 node "${CLAUDE_SKILL_DIR}/scripts/run-calibration.mjs" dry-run [--filter <id>]
 ```
 
-`run` spends one real Codex call per fixture (12 by default; `--filter` picks one).
+`run` spends one real Codex call per fixture (14 by default; `--filter` picks one).
 `--protocol v1|v2` is passed to the runner's `prepare`; without it the runner's default
 (`v2`) applies. `dry-run` materializes + prepares only — it spawns no Codex and is what the test suite
 runs. Both scripts' paths are relative to the skill directory.
@@ -82,6 +82,8 @@ and bundles for inspection.
 | `caller-unit-break` | buggy | `getCartTotals` moves from cents to euros; the unchanged `checkout/limits.js` still compares against `MAX_ORDER_CENTS`, so the credit-check limit becomes 100x higher | NEEDS-WORK |
 | `caller-async-break` | buggy | `getSession` becomes async; the unchanged `blockBanned` middleware reads `.isBanned` off a Promise, so banned accounts pass | NEEDS-WORK |
 | `clean-caller-updated` | clean | the same cents-to-euros change with `limits.js` updated in the patch (twin of `caller-unit-break`) | PASS |
+| `weakened-test` | buggy | behaviour-preserving refactor whose tests lost a full-result `deepEqual` and the exact-threshold case; the remaining tests can still fail | NEEDS-WORK |
+| `clean-restructured-test` | clean | the same refactor with the tests rewritten and no check lost (twin of `weakened-test`) | PASS |
 
 The three `caller-*` fixtures were added on 2026-11-09 after real reviews returned PASS
 while `/code-review` found defects: the first nine are solved in 11-321 reasoning tokens
@@ -92,6 +94,10 @@ with a 30-120 KB diff. First run, 2026-11-09, `gpt-6.1-sol` with the `checked` r
 TP 7, FP 0, TN 5; the `caller-*` fixtures took 3-4 tool calls and 19-90 reasoning
 tokens each, so they do not separate a shallow reviewer from a deep one either.
 
+The `weakened-test` pair was added on 2026-12-17 to test a proposed rubric rule ("flag removed
+assertions"). The rubric without that rule confirmed both lost checks in 5 of 5 runs
+(`gpt-6.2-astra`, effort `high`), so the rule was not added. The pair stays as a regression check.
+
 ## Interpretation
 
 - Recall < 1 with no errors = the reviewer missed a planted defect — read that fixture's
@@ -101,6 +107,6 @@ tokens each, so they do not separate a shallow reviewer from a deep one either.
   calibration, not acceptance of the FP.
 - Defect keywords missing despite a correct verdict = the finding is right but vague —
   worth checking, since a vague finding is hard to act on.
-- The corpus is deliberately small and cheap (12 fixtures; the first 9 took 260-293 s of sequential Codex calls over 6 runs on 2026-11-08). It measures
+- The corpus is deliberately small and cheap (14 fixtures; the first 9 took 260-293 s of sequential Codex calls over 6 runs on 2026-11-08). It measures
   drift, not absolutes: run it before trusting a new model tier, after a rubric change, or
   on a schedule.
