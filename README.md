@@ -139,7 +139,7 @@ An eval measures whether one rule in a skill's prompt changes what an agent does
 - `retro`: fork of [mattpocock/skills](https://github.com/mattpocock/skills) (MIT), see `skills/retro/NOTICE`.
 - `dev-browser`: fork of [SawyerHood/dev-browser](https://github.com/SawyerHood/dev-browser) (MIT), see `skills/dev-browser/NOTICE`.
 - `why`: idea from @MAXIMISEART's "ask why, not just what".
-- `principles`: four rules adopted from [pstack](https://github.com/cursor/plugins/tree/main/pstack) (Lauren Tan, MIT), rewritten; named in the skill's Credits section.
+- `principles`: five rules adopted from [pstack](https://github.com/cursor/plugins/tree/main/pstack) (Lauren Tan, MIT), rewritten; named in the skill's Credits section.
 
 ## Also recommended
 

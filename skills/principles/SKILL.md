@@ -33,6 +33,7 @@ Apply before you trust, report, or act on a measured value: a speedup, latency, 
 Apply when writing a test, an acceptance criterion, or a verification step.
 
 - A test that passes with and without the change proves nothing. Assert the literal value the user observes, or the payload a mock received, never `toBeDefined`, bare `toHaveBeenCalled`, or `expect(f(a)).toBe(f(a))`.
+- Judge a test with two imagined edits. Break the behaviour: the test must fail. Restructure the internals and keep every observable result: the test must still pass. A test that fails the second edit is pinned to the implementation; rewrite it against the public interface.
 - When a step adds a helper and the call site that uses it, the test exercises the real caller; a test of the helper alone passes when the wiring was never done.
 - A UI check compares a declared baseline value before the edit with a different candidate value after it.
 
@@ -196,4 +197,4 @@ Apply to every message the human reads.
 
 ## Credits
 
-`explain-the-number`, the attack-the-premise rule in `fix-root-causes`, the weak-assertion rule in `verification-must-be-able-to-fail`, and the idempotency rule in `executable-plans` were adopted from pstack by Lauren Tan (MIT), rewritten. The rest grew out of the author's own corrections, each recorded with the incident that caused it.
+`explain-the-number`, the attack-the-premise rule in `fix-root-causes`, the weak-assertion and two-edits rules in `verification-must-be-able-to-fail`, and the idempotency rule in `executable-plans` were adopted from pstack by Lauren Tan (MIT), rewritten. The rest grew out of the author's own corrections, each recorded with the incident that caused it.
