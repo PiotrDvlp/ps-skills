@@ -1,6 +1,6 @@
 ---
 name: worktree-audit
-description: Use when asking which git worktrees are stale, merged, behind or safe to clean up, or before picking up a ticket whose branch lives in a worktree — "audit the worktrees", "which worktrees can go", "is the PROJ-123 worktree ready to run", "worktree inventory". Read-only table per worktree; never removes anything. Skip for creating a worktree (using-git-worktrees) or finishing a branch (dual-branch-finish).
+description: Use when asking which git worktrees are stale, merged, behind or safe to clean up, or before picking up a ticket whose branch lives in a worktree — "audit the worktrees", "which worktrees can go", "is the PROJ-123 worktree ready to run", "worktree inventory". Read-only table per worktree; never removes anything. Skip for creating a worktree or finishing a branch (dual-branch-finish).
 ---
 
 # worktree-audit

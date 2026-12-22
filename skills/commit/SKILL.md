@@ -1,6 +1,6 @@
 ---
 name: commit
-description: 'ALWAYS use for any git commit — never run `git commit` yourself without it. Triggers immediately on a bare "commit", "commit the changes", "ok commit", "commit this", or any message whose intent is committing working-tree changes. Skip if the intent is push, MR, or branch integration (use dual-branch-finish or finishing-a-development-branch).'
+description: 'ALWAYS use for any git commit — never run `git commit` yourself without it. Triggers immediately on a bare "commit", "commit the changes", "ok commit", "commit this", or any message whose intent is committing working-tree changes. Skip if the intent is push, MR, or branch integration (for two target branches use dual-branch-finish).'
 ---
 
 # Commit

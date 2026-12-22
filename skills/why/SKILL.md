@@ -1,6 +1,6 @@
 ---
 name: why
-description: "Use when asking why existing code, a gate, a guard, or a design decision is the way it is and the reason lives in history rather than the code — \"/why X\", \"why does this exist\", \"why was this done this way\", \"is this still needed\", Polish \"dlaczego to jest tak\". Skip for code written in the current session (just ask), for how code works (read it or use codegraph), and for failing tests (use systematic-debugging)."
+description: "Use when asking why existing code, a gate, a guard, or a design decision is the way it is and the reason lives in history rather than the code — \"/why X\", \"why does this exist\", \"why was this done this way\", \"is this still needed\", Polish \"dlaczego to jest tak\". Skip for code written in the current session (just ask), for how code works (read it or use codegraph), and for failing tests (debug them)."
 ---
 
 # /why — evidence-graded rationale for existing code

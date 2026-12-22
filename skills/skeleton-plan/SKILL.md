@@ -15,7 +15,7 @@ Start after a design is approved, or when the user asks for a plan. If there is 
 
 Where the plan goes: the path the user names. Otherwise, if the user's CLAUDE.md has a `Notes root: <dir>` line, `<dir>/<project>/plans/YYYY-MM-DD-<feature>.md`; else `docs/plans/YYYY-MM-DD-<feature>.md` in the repo. The gate writes `<plan>.receipt.json` next to the plan (`plan.md` gets `plan.receipt.json`); inside the repo, commit both or neither.
 
-To have brainstorming hand over to this skill, a user can add one line to their CLAUDE.md:
+To use this skill after every approved design, a user can add one line to their CLAUDE.md:
 
 ```
 After a design is approved, write the implementation plan with the skeleton-plan skill.
@@ -81,7 +81,7 @@ Then give the user:
 - the plan path and its gate status line, with every ungated item;
 - what to read for approval: `## 1. Files` and the titles in `## 3. Test cases`. When the gate did not typecheck the interfaces (status 5, or ungated items), say that only the reviewers checked them;
 - what the second review found, in one line, or that it did not run;
-- the build options that are installed (`teeth-build`, `codex-build`, or subagent-driven development) with a one-sentence recommendation from the plan: how many tasks, how much they depend on each other's interfaces, what a shipped mistake would cost.
+- the build options (an installed build skill such as `teeth-build` or `codex-build`, or a direct build in this session) with a one-sentence recommendation from the plan: how many tasks, how much they depend on each other's interfaces, what a shipped mistake would cost.
 
 Wait for the user's approval before anyone builds.
 

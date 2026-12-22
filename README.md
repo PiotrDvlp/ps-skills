@@ -1,6 +1,6 @@
 # ps-skills
 
-Seventeen development skills and a principles reference for Claude Code and Codex, by Piotr Strzelecki.
+Eighteen development skills and a principles reference for Claude Code and Codex, by Piotr Strzelecki.
 
 ## Install
 
@@ -145,7 +145,6 @@ An eval measures whether one rule in a skill's prompt changes what an agent does
 
 Plugins and skills I run every session but do not ship here:
 
-- [superpowers](https://github.com/obra/superpowers) (Jesse Vincent, MIT)
 - [caveman](https://github.com/JuliusBrussee/caveman) (Julius Brussee)
 - [ponytail](https://github.com/DietrichGebert/ponytail) (Dietrich Gebert, MIT) — `commit` and `dual-branch-finish` use `/ponytail-review` when present
 - [evals-skills](https://github.com/ai-evals-course/evals-skills) (Hamel Husain, Shreya Shankar)
