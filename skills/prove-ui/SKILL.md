@@ -130,8 +130,6 @@ HEAD, so a baseline is still possible: follow "Verify an existing fix" with thes
 - A later code change only needs a new candidate run and `attest`; the check file and the
   baseline stay valid.
 
-Proven 2026-10-16 on two fixes (three checks, `attest` exit 0).
-
 ## No baseline possible
 
 Code already edited, a behaviour-preserving refactor, or a route that needs login: do a

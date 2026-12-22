@@ -58,7 +58,7 @@ Flags:
 3. **Refuse `codex apply`, `codex exec` with a writing sandbox, and any writing Codex subcommand.** `codex exec` under `-s read-only` is the permitted invocation in every mode. If the user wants fixes applied, they run `codex apply` themselves.
 4. **Refuse a target of 500 KiB (512000 bytes) or more, even with `--force`.** Suggest that the user split it into smaller artifacts.
 5. **Duel mode: both generators get the rubric and the brief, nothing else.** No conversation history, notes or memory, and no cross-feeding of one proposal into the other. Refuse any per-side prompt difference and restate the brief-only rule. Rule 1 also applies to the duel's Codex track.
-6. Do not fix any issue Codex raises, and never edit the target file.
+6. During this skill's run, do not fix any issue Codex raises and never edit the target file. After the final report, the caller may fix a plan or design when the user's instructions ask for it.
 
 ## Pre-flight checks
 
@@ -132,4 +132,4 @@ Design duel saved to <absolute-path> (verdict: <winner-or-hybrid>, convergence p
 
 When the note is in a temp directory, say so in the same reply (`references/output-routing.md`).
 
-Then stop. Do not iterate, do not address the issues, do not start Codex again. The user (or Claude in the next turn) decides what to act on. A review or a duel is one Codex round per invocation; another round needs a new invocation from the user. Rerunning a runner that refused with `nested_sandbox` before Codex started is not a second round, and neither is the `run --bundle <same dir>` retry after `codex_failed` or `timeout` that `references/invocation-code.md` prescribes. Calibration is the exception: its runner makes one Codex call per fixture.
+Then stop. Do not iterate, do not address the issues, do not start Codex again. The run ends here; what to act on is decided after it (rule 6). A review or a duel is one Codex round per invocation; another round needs a new invocation from the user. Rerunning a runner that refused with `nested_sandbox` before Codex started is not a second round, and neither is the `run --bundle <same dir>` retry after `codex_failed` or `timeout` that `references/invocation-code.md` prescribes. Calibration is the exception: its runner makes one Codex call per fixture.
