@@ -51,15 +51,17 @@ Run the steps in order. Read each file before the step named in its row.
   sibling with no pushed twin: `git worktree add <path> <name>_develop` (or check it out where it is
   not already checked out) instead of `git checkout -b`.
 - **The Bash sandbox denies writes to `.git/config`, and a plain `git checkout -b <name>
-origin/<branch>` needs one.** Everything else under `.git` is writable — `.git/index`,
-  refs, objects, and `.git/worktrees/**` all work, so commits and worktree creation are fine.
-  Denied: `.git/config` and `.git/hooks/**`, which are git's arbitrary-code surface
+origin/<branch>` needs one.** `.git/index`, refs and objects are writable, so commits work.
+  `.git/worktrees` is read-only apart from the session's own worktrees, so `git worktree add`
+  fails halfway inside the sandbox: run it outside the sandbox.
+  Also denied: `.git/config` and `.git/hooks/**`, which are git's arbitrary-code surface
   (`core.hooksPath`, `core.fsmonitor`, aliases). Do not try to allowlist them.
   `checkout -b` from a remote-tracking start point writes `[branch "<name>"] remote/merge`, so
   it hits the deny and **fails partially**: exit 1, `error: could not lock config file
 .git/config`, the branch ref created, HEAD left on the old branch (reproduced). Exit 1 is
   real — read it; the state it leaves is not one a clean failure would produce. `--no-track`
-  on both `checkout -b` and `worktree add -b` avoids the config write entirely and exits 0.
+  on `checkout -b` avoids the config write entirely and exits 0. On `worktree add -b` it avoids
+  only the config write; the `.git/worktrees` limit above still applies.
 - **Step 6's `git config branch.<name>.mr` write hits the same deny.** It is a convenience, not
   part of the change: if it fails, say so in one line and hand the two commands to the user with
   the push commands, rather than treating the workflow as blocked. They run outside the sandbox
@@ -85,8 +87,7 @@ origin/<branch>` needs one.** Everything else under `.git` is writable — `.git
   and `.nuxt`. Without `.nuxt` the `tsconfig.json` extends chain is unresolvable and every
   spec reports "no tests". Symlink `.nuxt` for vitest only — never run `nuxt prepare`,
   `npm run dev` or `npm run typecheck` from a worktree while `.nuxt` is a symlink; they
-  rewrite the main repo's `.nuxt/eslint.config.mjs` and break `npx eslint` in every checkout
-  (memory `project_worktree_nuxt_symlink_breaks_eslint`).
+  rewrite the main repo's `.nuxt/eslint.config.mjs` and break `npx eslint` in every checkout.
 - **A Step 4 patch-id mismatch is not proof of a bad pick.** It also fires when only the
   context lines around a hunk differ on develop, even after a clean cherry-pick. That false
   alarm costs one extra review and is accepted; a match lets only the Step 1 review carry

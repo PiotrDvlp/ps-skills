@@ -18,7 +18,7 @@ Multi-agent pipeline with model-appropriate allocation. Phases 0, 1, 2 run seque
 | 1. Jira fetch | Orchestrator | current | `mcp__cs-atlassian__atlassian_jira_get_issue` with explicit `instance`; CLI only if the MCP is unavailable |
 | 1.5. Fast-fail gate | Orchestrator | current | Jira-only structural-emptiness check; emits a synthetic BLOCKED payload and skips Phase 1.75 + 2 when the ticket has no description, no AC, and no substantive comments |
 | 1.75. Evidence packet | Orchestrator + script | current + `scripts/prescan.py` | Orchestrator derives keyword plan inline; deterministic pre-scan runs under a wall-clock timeout outside the prompt; assembles a packet (Jira + KEYWORD_PLAN + REPO_SHAPE + MODULE_HIT_TABLE + FILENAME/CONTENT hits) that replaces the analysis agent's search loop |
-| 2. Packet-grounded analysis | Subagent | session (unpinned) | Reasons over the packet; emits SCOPE_DECISION first, then gap analysis + verdict; may not search, may issue ≤2 targeted reads from packet-cited paths only. Unpinned since 2026-07-27 — judgment output with no deterministic gate cannot take a cheap tier |
+| 2. Packet-grounded analysis | Subagent | session (unpinned) | Reasons over the packet; emits SCOPE_DECISION first, then gap analysis + verdict; may not search, may issue ≤2 targeted reads from packet-cited paths only. Unpinned: judgment output with no deterministic gate cannot take a cheap tier |
 | 3. Output | Orchestrator | current | Write the audit note (notes root) or return it in chat; log line with `Activity log:`; then the extension when configured and a note exists |
 
 ## When NOT to use
@@ -72,7 +72,7 @@ Phase 3, in the orchestrator:
 4. With an `Activity log:` line whose file exists **and a note written in step 2**: prepend the log entry per references/output.md "Log entry"; skip when re-audit chose overwrite. No note, no log line (the entry links `[[<dated-slug>]]`).
 5. With a `task-auditor extension:` line and a note written in step 2: follow that file with `<note path>`, `<project>`, `<KEY>`, `<title>`, `<verdict>`, `<decisions>`, `<handoffs>`, `<dated-slug>`, `<re_audit_mode>`. Without a note: say "extension skipped, no note written". Missing file or failed step: one sentence, the audit stands.
 Load references/output.md for the audit-note frontmatter, body, log line and chat template.
-Load references/common-mistakes.md for the full common-mistakes catalog (the Gotchas above carry the two most operationally costly distillations).
+Load references/common-mistakes.md for the full common-mistakes catalog.
 
 `${CLAUDE_SKILL_DIR}` is the directory holding this file; `references/...` and `scripts/...` paths are relative to it, and Codex does not substitute the variable.
 

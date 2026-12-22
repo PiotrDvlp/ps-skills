@@ -30,8 +30,8 @@ Useful flags (see README for all): `--format=human|agent|json`, `--report-only` 
 gates — exit 0), `--root=<dir>` (default `src`), `--config=<path>`.
 
 **Value flags require `=`.** Write `--config=<path>`, not `--config <path>` — the space
-form (and any unknown flag) now exits 2 with a message rather than silently running with
-no config. After every run the tool prints a coverage line to stderr
+form (and any unknown flag) exits 2 with a message. After every run the tool prints a
+coverage line to stderr
 (`scanned N file(s), M in layers`); if it scanned files but classified **zero** into a
 layer it exits 2 — a green run that inspected nothing is a broken run, not a clean pass.
 
@@ -66,7 +66,7 @@ When you see that line, **check whether the flagged edge is one of many before r
 
 ## Tests
 
-`cd "${CLAUDE_SKILL_DIR}" && node --test "test/*.test.mjs"` (117 fixture tests, zero deps).
+`cd "${CLAUDE_SKILL_DIR}" && node --test "test/*.test.mjs"` (no dependencies to install).
 
 ## Gotchas
 
