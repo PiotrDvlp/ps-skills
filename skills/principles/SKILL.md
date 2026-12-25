@@ -137,8 +137,8 @@ Apply when a personal linter, hook, script, or skill would help in a team reposi
 
 Apply when a task would read many files, run a broad search, or produce long output.
 
-- The main thread reads only files it edits itself. Everything else goes through a boundary that returns a distillation, never raw output.
-- Broad or fuzzy search goes to a read-only subagent; two or three in parallel for wide questions. Tests, typechecks, and builds run in the background or with the decisive lines filtered in-session only. A command written into a plan never pipes a test into `tail` or `grep`; it runs directly and reads the exit code.
+- Work directly by default. Delegate a read when it is broad and separable and only its conclusion matters; the delegate returns a distillation, never raw output.
+- Use several read-only subagents in parallel only for independent questions. Tests, typechecks, and builds run in the background or with the decisive lines filtered in-session only. A command written into a plan never pipes a test into `tail` or `grep`; it runs directly and reads the exit code.
 - Subagents fan out reads. The root-cause decision stays on the main thread.
 - No subagents in brainstorming. An independent view comes from a different model, never from a same-context spawn.
 
