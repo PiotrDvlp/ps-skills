@@ -54,9 +54,9 @@ Local `origin/*` refs can be stale: a sandboxed `git fetch` over SSH fails with 
 
 | Reviewer | Runs | Orca pins | Worker prompt opens with |
 |---|---|---|---|
-| code-review | always | `--model claude-opus-5-5 --effort medium` | Run `/code-review` at its `high` level on exactly `<base_sha>..<head_sha>`. No `--fix`, no `--comment`. If it cannot review that range, report the review as failed. |
-| codex-review | always | `--model claude-opus-5-5 --effort medium` | Run `/codex-review code --base <base_sha> --force` (add `--deep` when the state-audit path rule matches). `--force` answers the soft size question, which would block an unattended worker. A hard size refusal, a Codex failure, or a runner `resolved` range other than `<base_sha>..<head_sha>` is a failed review; report it, do not review in Codex's place. |
-| state-audit | the path rule below matches, or the user asks | `--model claude-opus-5-5 --effort high` | Run `/state-audit scan` on the areas and budget below. They are approved: do not wait for another approval. Audit only, no fix packet, no plan. |
+| code-review | always | `--model claude-opus-5-6 --effort medium` | Run `/code-review` at its `high` level on exactly `<base_sha>..<head_sha>`. No `--fix`, no `--comment`. If it cannot review that range, report the review as failed. |
+| codex-review | always | `--model claude-opus-5-6 --effort medium` | Run `/codex-review code --base <base_sha> --force` (add `--deep` when the state-audit path rule matches). `--force` answers the soft size question, which would block an unattended worker. A hard size refusal, a Codex failure, or a runner `resolved` range other than `<base_sha>..<head_sha>` is a failed review; report it, do not review in Codex's place. |
+| state-audit | the path rule below matches, or the user asks | `--model claude-opus-5-6 --effort high` | Run `/state-audit scan` on the areas and budget below. They are approved: do not wait for another approval. Audit only, no fix packet, no plan. |
 
 **Path rule.** Split each changed path into words: at `/`, `-`, `_`, `.` and camelCase boundaries, lowercased (`CartIdManagerMiddleware.ts` → `cart id manager middleware ts`). The rule matches when a word is `checkout`, `payment`, `payments`, `adyen`, `aci`, `cart`, `order`, `orders` or `auth`. Whole words only: `border` and `author` do not match.
 
