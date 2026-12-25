@@ -84,6 +84,23 @@ If the ponytail plugin is installed (`/ponytail-review` exists), run one `ponyta
 one line each, and let the user decide what to cut before anything is committed. One pass,
 never re-asked for more. Without the plugin, skip this step.
 
+## Step 3c — Gate
+
+A commit that contains source or test files needs the repo's lint, typecheck and test scripts,
+each finished with exit 0 after the last edit to those files. This also applies to a commit with
+only test files. The repo's `AGENTS.md` or `CLAUDE.md` names the commands; otherwise read them from
+`package.json`. Use the non-watch form.
+
+- **Already run in this session after the last edit:** do not run them again. Quote the result.
+- **Not run, or a file changed since:** run them now, before the first commit.
+- **One fails:** do not commit. Report the failing check with its decisive line, and say whether it
+  also fails without your change when you know that.
+- **One is missing or cannot run:** name it and the reason in the report. That is not a pass.
+
+A commit with only docs or other text files skips this step. A focused test run on one file does
+not replace the test script. The user can waive the gate in their request; then report which
+checks did not run.
+
 ## Step 4 — Execute
 
 Commit each group with `git commit --only -m "<msg>" -- <paths>` (`git add <file>` first for untracked files). A bare `git commit -m` commits the whole index, so anything pre-staged would leak into the first group; if `git diff --cached --name-only` shows files you did not expect, stop and report them instead. Never `git add .`/`-A`, never `--no-verify`.
