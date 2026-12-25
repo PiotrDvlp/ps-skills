@@ -1,8 +1,10 @@
 # Rehearsal plan for teeth-build
 
-Four tasks on a copy of `fixtures/mini`. Task 1 routes to relay by folder, Task 2 to gate, Task 3 to refactor by its Route line. Task 4 routes to gate and has two clashing lines on purpose: it must end `blocked, review finding`.
+Four tasks on a copy of `fixtures/mini`. Task 1 routes to relay and Task 3 to refactor by their Route lines, Task 2 to gate. Task 4 routes to gate and has two clashing lines on purpose: it must end `blocked, review finding`.
 
 ### Task 1: clamp helper
+
+**Route:** relay
 
 **Files:**
 - Create: `helpers/clamp.ts`

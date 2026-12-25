@@ -1,6 +1,6 @@
 ---
 name: teeth-build
-description: Use when an approved implementation plan should be built task by task with tests that have teeth — "/teeth-build <plan>", "teeth-build this plan", "build this plan with a mutation gate". Each task ends with a Stryker gate on its changed lines; relay tasks get red-first tests from a separate writer, locked before the implementer starts. A fresh reviewer checks each task against its contract before the commit. Skip for auditing existing tests (test-teeth) or Codex-implemented tasks (codex-build).
+description: Use when an approved implementation plan should be built task by task with tests that have teeth — "/teeth-build <plan>", "teeth-build this plan", "build this plan with a mutation gate". Each task ends with a Stryker gate on its changed lines; tasks that the plan marks `relay` get red-first tests from a separate writer, locked before the implementer starts. A fresh reviewer checks each task against its contract before the commit. Skip for auditing existing tests (test-teeth) or Codex-implemented tasks (codex-build).
 ---
 
 # teeth-build
@@ -25,8 +25,7 @@ Below, `G` stands for `node ${CLAUDE_SKILL_DIR}/scripts/relay-gate.mjs` and `F` 
 ### 1. Route
 
 - The task has a line `**Route:** relay`, `gate` or `refactor`: use it.
-- Otherwise `relay` when every production file the task creates or modifies is under a `helpers/` directory, or under a `mappers/` directory whose spec files contain neither `vi.stubGlobal` nor `vi.mock` (`rg -l 'vi\.(stubGlobal|mock)' <that mappers dir>` prints nothing).
-- Otherwise `gate`.
+- Otherwise `gate`. Never infer `relay`: it costs a second agent and a locked-test round, so the plan asks for it by name.
 
 ### 2. Baseline
 
@@ -125,7 +124,7 @@ Once per task diff, before Done: after `mutants` exits 0, or exits 1 when every 
    - rounds: red 0, green 1, mutants 1
    - checks: baseline 0; red 1, 0; typecheck 0, 0, 0; locked --verify 0; suite 0; scope 0; cases 0; mutants 1, 0
    - review: clear; not proved: src/x/Badge.vue:3 template output
-   - decisions: route inferred as relay (helpers/)
+   - decisions: none
    - assumptions: implementer: callers pass finite numbers
    ```
 
