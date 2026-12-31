@@ -4,9 +4,10 @@ import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { scanTree } from './check-public-leaks.mjs';
 
-const SCRIPT = new URL('./check-public-leaks.mjs', import.meta.url).pathname;
+const SCRIPT = fileURLToPath(new URL('./check-public-leaks.mjs', import.meta.url));
 const USERS = ['', 'Users', ''].join('/');
 const TICKET = ['ZZZ', '42'].join('-');
 

@@ -1,0 +1,6 @@
+{
+  "private": true,
+  "scripts": {
+    "test": "node skills/skeleton-plan/scripts/check-plan.mjs setup && node --test $(git ls-files '*.test.mjs')"
+  }
+}
