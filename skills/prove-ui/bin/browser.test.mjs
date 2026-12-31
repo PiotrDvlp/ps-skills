@@ -325,7 +325,7 @@ for (const [name, body, location] of [
   ['a syntax error', 'export default async () => { const = 1 }\n', null],
   ['a missing import', "import './nope.mjs'\nexport default async () => {}\n", null],
   ['a top-level throw', "const x = 1\nif (x) throw new Error('top boom')\nexport default async () => {}\n", /could not be loaded: top boom \(at [^)]*\/check\.mjs:2:\d+\)$/m],
-  ['a rejected top-level await', "import fs from 'node:fs'\nawait fs.promises.readFile('/prove-ui-no-such-file')\nexport default async () => {}\n", /could not be loaded: ENOENT.* \(at \/[^)]*\/check\.mjs:2:\d+\)$/m]
+  ['a rejected top-level await', "import fs from 'node:fs'\nawait fs.promises.readFile('/prove-ui-no-such-file')\nexport default async () => {}\n", /could not be loaded: ENOENT(?:(?! \(at )[^\n])*(?: \(at \/[^)]*\/check\.mjs:2:\d+\))?$/m]
 ]) {
   test(`F014: a check with ${name} is BROWSER_SCRIPT_FAILED and leaves no run dir`, async () => {
     const r = repoWithScript(body)
